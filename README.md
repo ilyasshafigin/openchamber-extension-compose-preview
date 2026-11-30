@@ -1,0 +1,135 @@
+# Compose Preview
+
+[Русская версия](README.ru.md)
+
+A local OpenChamber extension for rendering Compose previews from a selected
+Kotlin file. Search by name, project-relative path, CamelCase abbreviation
+(`ProScr`), or initials (`PS` for `ProfileScreen.kt`). **Project** respects
+ripgrep's default ignore rules; **All files** also searches hidden and ignored
+files, except Git metadata. Only Kotlin files in the current project are listed.
+
+## Install
+
+OpenChamber 2.8.0 or newer is required.
+
+In **Settings → Extensions**, add the repository URL:
+
+<https://github.com/ilyasshafigin/openchamber-extension-compose-preview>
+
+To install from a local checkout instead, add the extension directory—the folder
+containing `package.json`—in **Settings → Extensions**. Confirm the local service
+launch and requested permissions.
+
+Install the `compose-preview` CLI separately and make it available in `PATH` or
+`~/.local/bin` on the OpenChamber host. See the
+[CLI installation guide](https://preview.coo.ee/start/install/). The CLI must
+support the `list` and `show` options used by the extension.
+
+The target Gradle modules must already have the
+`ee.schimke.composeai.preview` plugin configured with a compatible renderer and
+support for exact ID filtering. Android KMP previews also need the plugin's
+Android rendering configuration, such as `kmpAndroidRobolectric`, and the
+required host-test resources. The extension does not install tools, apply
+Gradle plugins, or edit project sources, build configuration, or dependencies.
+It does not enforce a specific version or verify compatibility between the CLI,
+plugin, and renderer.
+
+The service and rendering commands run on the OpenChamber host, not on a
+connected browser or mobile device.
+
+## Use
+
+Open the panel from the extension icon on desktop or the **Compose Preview**
+tab in the workspace drawer on mobile. To open it as a full page, select
+**Compose Preview** in **Extension pages** in the sidebar or in **More** in the
+mobile session list.
+
+Search for a Kotlin file, paste its absolute or project-relative path, or
+choose **Render previews** from the file's context menu in **Files**. Search
+requires `rg` (ripgrep) in the OpenChamber host process's `PATH`; entering a
+path and rendering do not. The panel shows the selected file, captures,
+progress, and the command result, with controls to rerun or cancel.
+
+### Image actions
+
+- Captures with an available project-relative path have a **Copy
+  project-relative path** button. It copies the PNG path relative to the open
+  project root, not the module directory.
+- **Copy PNG** places the image in the system clipboard on macOS and is hidden
+  on phones and tablets.
+- **Show in Finder** reveals and selects the PNG file on macOS.
+
+Action results use OpenChamber notifications instead of messages inside cards.
+
+Native actions are hidden on unsupported systems or when their system tools
+are unavailable. Copying PNG uses `osascript` with AppKit; revealing a file uses
+`open -R`. OpenChamber asks for permission to run these commands alongside
+`compose-preview`. No additional programs are installed.
+
+Native actions run on the computer hosting the extension service. With a remote
+connection, PNG copying changes that computer's clipboard, not the browser
+client's clipboard. Clipboard writes and Finder actions occur only on a button
+click. Drag-and-drop and automatic attachment to agent messages are not provided.
+
+The extension also requests permission to provide instructions to agents in all
+sessions. When explicitly asked to show a Compose Preview, the agent is instructed
+to display available captures inline using Markdown and their actual PNG paths,
+while reporting the render command's exit status accurately. This is separate from
+the panel: panel captures are not automatically attached to agent messages.
+
+### Preview selection
+
+The extension runs `list --json --no-auto-inject` and matches the selected file
+against the CLI's `projectDirectory` and `sourceFile` metadata. The Gradle module
+comes from discovery, not folder names or directory depth. Discovery does not
+render images, but it can invoke Gradle and compile multiple preview modules.
+
+Rendering uses only the selected file's exact IDs. An explicit
+`composePreview.idFilterFile` keeps the supported plugin from falling back to a
+whole-module render. Missing or ambiguous metadata stops the operation instead
+of guessing by function name. A file associated with multiple modules is rejected.
+
+Repeated and composed preview annotations are expanded by the CLI. All returned
+`captures`, including `@PreviewParameter` variants, are listed. The extension
+does not implement a Kotlin parser or reconstruct previews missed by the tool.
+Available images and process exit status are reported independently: a PNG does
+not turn a failed command into a successful run.
+
+### Local data and limits
+
+- The authenticated service listens only on `127.0.0.1`. The extension does not
+  upload sources, logs, or images to agents or external services. Gradle may use
+  the project's configured dependency repositories.
+- Runtime state and exact-ID filter files are stored outside the extension
+  package in the host-provided service data directory.
+- The gallery accepts PNG files up to 16 MiB each and 64 MiB in total. Unsupported
+  or unavailable captures remain visible with an error.
+- Cancellation stops only the extension's own command. Shared Gradle daemons are
+  not terminated, and already-started Gradle work may finish. Filter files are
+  retained so that work cannot lose its exact-ID restriction.
+- Incomplete runs are marked interrupted after a service restart. Saved process
+  IDs are never used to terminate processes.
+
+## Build and checks
+
+Use Bun and run these commands from the extension directory:
+
+```bash
+bun install --frozen-lockfile
+bun run build
+bun run typecheck
+bun test
+bun run guest-check
+```
+
+The build produces `panel/main.js` and `service/main.js`. Include both bundles
+when distributing the extension; installation does not compile TypeScript.
+Keep `node_modules` and runtime data out of the distributed package. Tests use
+synthetic discovery results, a fake CLI, and injected native-command executors.
+They do not render a real project, write to the system clipboard, or open Finder.
+The file-search tests invoke real `rg`, which must be available in `PATH`.
+
+## License
+
+Compose Preview is licensed under the [MIT License](LICENSE). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled OpenChamber SDK license.

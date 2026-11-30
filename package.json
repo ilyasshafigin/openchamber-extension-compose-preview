@@ -1,0 +1,33 @@
+{
+  "name": "compose-preview",
+  "version": "0.3.0",
+  "description": "Render Compose previews from a Kotlin file in the current OpenChamber workspace",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ilyasshafigin/openchamber-extension-compose-preview.git"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "guest-check": "openchamber-guest-check"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.0" },
+    "id": "compose-preview", "name": "Compose Preview", "icon": "image",
+    "contributes": {
+      "panel": { "entry": "panel/index.html", "mobile": true },
+      "page": true,
+      "actions": [{ "id": "render-preview", "label": "Render previews", "where": "file", "mode": "open" }],
+      "service": { "entry": "service/main.js", "runtime": "host", "keepRunning": true, "permissions": { "exec": ["compose-preview", "osascript", "open", "rg"] } },
+      "instructions": true,
+      "attach": false
+    }
+  },
+  "dependencies": { "@openchamber/sdk": "2.8.0" },
+  "devDependencies": { "typescript": "5.9.3", "@types/bun": "1.3.3" }
+}
