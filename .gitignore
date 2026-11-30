@@ -2,3 +2,7 @@ node_modules/
 runtime/
 .DS_Store
 *.log
+/.gradle/
+/.kotlin/
+/build/
+/local.properties

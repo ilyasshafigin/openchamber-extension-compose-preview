@@ -9,13 +9,15 @@ CamelCase (`ProScr`) или инициалам (`PS` для `ProfileScreen.kt`).
 также включает скрытые и игнорируемые файлы, кроме метаданных Git. В списке
 показываются только файлы Kotlin из текущего проекта.
 
+![Панель Compose Preview в OpenChamber с экраном примера в светлой и тёмной темах](assets/compose-preview.png)
+
 ## Установка
 
 Требуется OpenChamber версии 2.8.0 или новее.
 
 Добавьте адрес репозитория в **Settings → Extensions**:
 
-<https://github.com/ilyasshafigin/openchamber-extension-compose-preview>
+`https://github.com/ilyasshafigin/openchamber-extension-compose-preview`
 
 Для установки из локальной копии добавьте в **Settings → Extensions** каталог
 расширения — папку с `package.json`. Подтвердите запуск локального сервиса и

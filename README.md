@@ -8,13 +8,15 @@ Kotlin file. Search by name, project-relative path, CamelCase abbreviation
 ripgrep's default ignore rules; **All files** also searches hidden and ignored
 files, except Git metadata. Only Kotlin files in the current project are listed.
 
+![OpenChamber Compose Preview panel showing the sample screen in light and dark themes](assets/compose-preview.png)
+
 ## Install
 
 OpenChamber 2.8.0 or newer is required.
 
 In **Settings → Extensions**, add the repository URL:
 
-<https://github.com/ilyasshafigin/openchamber-extension-compose-preview>
+`https://github.com/ilyasshafigin/openchamber-extension-compose-preview`
 
 To install from a local checkout instead, add the extension directory—the folder
 containing `package.json`—in **Settings → Extensions**. Confirm the local service
