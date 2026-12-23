@@ -1,6 +1,6 @@
 {
   "name": "compose-preview",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Render Compose previews from a Kotlin file in the current OpenChamber workspace",
   "license": "MIT",
   "repository": {
@@ -23,7 +23,7 @@
       "panel": { "entry": "panel/index.html", "mobile": true },
       "page": true,
       "actions": [{ "id": "render-preview", "label": "Render previews", "where": "file", "mode": "open" }],
-      "service": { "entry": "service/main.js", "runtime": "host", "keepRunning": true, "permissions": { "exec": ["compose-preview", "osascript", "open", "rg"] } },
+      "service": { "entry": "service/main.js", "runtime": "host", "keepRunning": true, "permissions": { "exec": ["compose-render", "compose-preview", "osascript", "open", "rg"] } },
       "instructions": true,
       "attach": false
     }

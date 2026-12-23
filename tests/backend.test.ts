@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RunManager } from '../service/manager';
+import { findCliExecutable, RunManager } from '../service/manager';
 import { selectPreviews, type PreviewRecord } from '../service/discovery';
 import { createApi } from '../service/http';
 import { NativeImageError, type NativeImageActions } from '../service/native-images';
@@ -65,6 +65,24 @@ describe('Exact discovery', () => {
     for (const id of ['', ' ', 'a\nb']) expect(() => selectPreviews([f.row(id)], f.path)).toThrow('ID');
   });
 });
+test('CLI selection prefers compose-render in either location and falls back to compose-preview', () => {
+  const home = mkdtempSync(join(tmpdir(), 'compose-cli-'));
+  roots.push(home);
+  const pathBin = join(home, 'path-bin'), localBin = join(home, '.local', 'bin');
+  mkdirSync(pathBin); mkdirSync(localBin, { recursive: true });
+  expect(() => findCliExecutable(pathBin, home)).toThrow(/compose-render.*compose-preview/);
+
+  const legacy = join(pathBin, 'compose-preview');
+  writeFileSync(legacy, '', { mode: 0o700 });
+  expect(findCliExecutable(pathBin, home)).toBe(legacy);
+
+  const localModern = join(localBin, 'compose-render'), pathModern = join(pathBin, 'compose-render');
+  writeFileSync(localModern, '', { mode: 0o700 });
+  expect(findCliExecutable(pathBin, home)).toBe(localModern);
+  writeFileSync(pathModern, '', { mode: 0o700 });
+  expect(findCliExecutable(pathBin, home)).toBe(pathModern);
+});
+
 describe('Fake CLI execution', () => {
   test('exact immutable filters, arguments with spaces, and all captures', async () => {
     const f = fixture();

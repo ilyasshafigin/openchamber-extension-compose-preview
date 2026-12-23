@@ -22,10 +22,12 @@ To install from a local checkout instead, add the extension directory—the fold
 containing `package.json`—in **Settings → Extensions**. Confirm the local service
 launch and requested permissions.
 
-Install the `compose-preview` CLI separately and make it available in `PATH` or
+Install the `compose-render` CLI separately and make it available in `PATH` or
 `~/.local/bin` on the OpenChamber host. See the
-[CLI installation guide](https://preview.coo.ee/start/install/). The CLI must
-support the `list` and `show` options used by the extension.
+[CLI installation guide](https://preview.coo.ee/start/install/). The extension
+searches `PATH` and then `~/.local/bin` for `compose-render` before looking in
+the same locations for the legacy `compose-preview` executable. Either CLI
+must support the `list` and `show` options used by the extension.
 
 The target Gradle modules must already have the
 `ee.schimke.composeai.preview` plugin configured with a compatible renderer and
@@ -66,7 +68,7 @@ Action results use OpenChamber notifications instead of messages inside cards.
 Native actions are hidden on unsupported systems or when their system tools
 are unavailable. Copying PNG uses `osascript` with AppKit; revealing a file uses
 `open -R`. OpenChamber asks for permission to run these commands alongside
-`compose-preview`. No additional programs are installed.
+`compose-render` and `compose-preview`. No additional programs are installed.
 
 Native actions run on the computer hosting the extension service. With a remote
 connection, PNG copying changes that computer's clipboard, not the browser

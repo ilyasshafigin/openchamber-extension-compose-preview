@@ -19,6 +19,18 @@ export interface ManagerOptions {
   cancelGraceMs?: number;
   nativeImageActions?: NativeImageActions;
 }
+export function findCliExecutable(path: string | undefined, home: string): string {
+  const directories = [...(path ?? '').split(delimiter), join(home, '.local', 'bin')];
+  for (const name of ['compose-render', 'compose-preview']) {
+    for (const dir of directories) {
+      if (!dir) continue;
+      const executable = join(dir, name);
+      try { accessSync(executable, constants.X_OK); if (statSync(executable).isFile()) return executable; } catch { /* Try the next candidate. */ }
+    }
+  }
+  throw new Error('Neither compose-render nor compose-preview was found in PATH or ~/.local/bin. Install the CLI separately.');
+}
+
 const active = (run: Run) => ['discovering', 'rendering'].includes(run.snapshot.status);
 export class RunManager {
   private runs = new Map<string, Run>();
@@ -129,12 +141,7 @@ export class RunManager {
   }
   private executable() {
     if (this.options.testCommand) return this.options.testCommand;
-    for (const dir of [...(process.env.PATH ?? '').split(delimiter), join(homedir(), '.local', 'bin')]) {
-      if (!dir) continue;
-      const executable = join(dir, 'compose-preview');
-      try { accessSync(executable, constants.X_OK); if (statSync(executable).isFile()) return { executable, prefix: [] }; } catch { /* Try the next candidate. */ }
-    }
-    throw new Error('compose-preview was not found in PATH or ~/.local/bin. Install the tool yourself.');
+    return { executable: findCliExecutable(process.env.PATH, homedir()), prefix: [] };
   }
   private async execute(run: Run) {
     const s = run.snapshot;

@@ -395,6 +395,22 @@ class ApiError extends Error {
     this.status = status;
   }
 }
+function findCliExecutable(path, home) {
+  const directories = [...(path ?? "").split(delimiter), join(home, ".local", "bin")];
+  for (const name of ["compose-render", "compose-preview"]) {
+    for (const dir of directories) {
+      if (!dir)
+        continue;
+      const executable = join(dir, name);
+      try {
+        accessSync2(executable, constants2.X_OK);
+        if (statSync2(executable).isFile())
+          return executable;
+      } catch {}
+    }
+  }
+  throw new Error("Neither compose-render nor compose-preview was found in PATH or ~/.local/bin. Install the CLI separately.");
+}
 var active = (run) => ["discovering", "rendering"].includes(run.snapshot.status);
 
 class RunManager {
@@ -528,17 +544,7 @@ class RunManager {
   executable() {
     if (this.options.testCommand)
       return this.options.testCommand;
-    for (const dir of [...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local", "bin")]) {
-      if (!dir)
-        continue;
-      const executable = join(dir, "compose-preview");
-      try {
-        accessSync2(executable, constants2.X_OK);
-        if (statSync2(executable).isFile())
-          return { executable, prefix: [] };
-      } catch {}
-    }
-    throw new Error("compose-preview was not found in PATH or ~/.local/bin. Install the tool yourself.");
+    return { executable: findCliExecutable(process.env.PATH, homedir()), prefix: [] };
   }
   async execute(run) {
     const s = run.snapshot;
