@@ -59,7 +59,7 @@ progress, and the command result, with controls to rerun or cancel.
 - Captures with an available project-relative path have a **Copy
   project-relative path** button. It copies the PNG path relative to the open
   project root, not the module directory.
-- **Copy PNG** places the image in the system clipboard on macOS and is hidden
+- **Copy image** places the PNG in the system clipboard on macOS and is hidden
   on phones and tablets.
 - **Show in Finder** reveals and selects the PNG file on macOS.
 
@@ -75,11 +75,35 @@ connection, PNG copying changes that computer's clipboard, not the browser
 client's clipboard. Clipboard writes and Finder actions occur only on a button
 click. Drag-and-drop and automatic attachment to agent messages are not provided.
 
+### Agent gallery
+
 The extension also requests permission to provide instructions to agents in all
-sessions. When explicitly asked to show a Compose Preview, the agent is instructed
-to display available captures inline using Markdown and their actual PNG paths,
-while reporting the render command's exit status accurately. This is separate from
-the panel: panel captures are not automatically attached to agent messages.
+sessions. When asked to show rendered Compose previews, the agent is instructed
+to prefer one `ComposePreview` block when the component is available and the PNGs
+are in the current workspace under a module's
+`build/compose-previews/renders` directory.
+The block displays the existing PNGs in labeled groups; the agent may add a title
+or footer when useful. Clicking an image enlarges it inside the block. A gallery
+supports up to 12 groups and 24 images.
+In the enlarged viewer, **Previous**/**Next** buttons or the left/right arrow keys
+navigate among loaded previews. The viewer's **Copy image** copies only the current
+PNG to the supported macOS service host's clipboard; the gallery header's
+**Copy image** copies the entire gallery.
+
+If the block or PNG locations are unsupported, the agent is instructed to show
+available captures in Markdown using their actual paths. The block does not run
+or rerun rendering, and the agent is instructed to report the render command's
+exit status accurately even when some PNGs are available. The gallery header's
+**Copy image** action, when available on a desktop macOS service host, copies a
+generated image of the entire gallery—including its groups, labels, and optional
+text—to that host's clipboard. **Save As…**, when available, opens a native save
+dialog on the Mac running OpenChamber and saves the entire gallery as one PNG
+there; it does not save to the remote client's machine. Canceling the dialog makes
+no changes. On a remote connection, both copy actions use the host clipboard, not
+the client's.
+
+This agent display is separate from the panel, and captures are not automatically
+attached to agent messages; the agent must be asked to display them.
 
 ### Preview selection
 

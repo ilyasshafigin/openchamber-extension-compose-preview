@@ -210,11 +210,33 @@ var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 // service/main.ts
 import { homedir as homedir2 } from "node:os";
-import { isAbsolute as isAbsolute4, join as join3, relative as relative3, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join4, relative as relative4, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// shared/gallery.ts
+var GALLERY_MAX_PATH_CHARS = 2000;
+var GALLERY_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+var GALLERY_MAX_BYTES = 64 * 1024 * 1024;
+var GALLERY_MAX_IMAGE_DIMENSION = 8192;
+var GALLERY_MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
+var GALLERY_IMAGE_CHUNK_BYTES = 192 * 1024;
+var GALLERY_COPY_CHUNK_BYTES = 44 * 1024;
+var GALLERY_COPY_MAX_BYTES = 16 * 1024 * 1024;
+var GALLERY_COPY_BODY_BYTES = 64000;
+var GALLERY_IMAGE_PATH = "/gallery/image";
+var GALLERY_CLIPBOARD_PATH = "/gallery/clipboard";
+var GALLERY_SAVE_PATH = "/gallery/save";
+var GALLERY_SAVE_EVENT = "compose-preview.gallery-save";
+var GALLERY_SAVE_TIMEOUT_MS = 120000;
 
 // shared/protocol.ts
 var RUN_EVENT = "compose-preview.run";
+
+// service/gallery.ts
+import { constants as constants3 } from "node:fs";
+import { lstat, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute as isAbsolute3, join as join2, relative as relative2, sep } from "node:path";
 
 // service/manager.ts
 import { accessSync as accessSync2, closeSync, constants as constants2, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync as realpathSync2, renameSync, statSync as statSync2, writeFileSync } from "node:fs";
@@ -323,7 +345,6 @@ CLI output limit exceeded` : stderr });
 // service/native-images.ts
 import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-
 class NativeImageError extends Error {
   status;
   constructor(status, message) {
@@ -340,6 +361,25 @@ function run(argv) {
   pasteboard.clearContents;
   if (!pasteboard.setDataForType(data, $.NSPasteboardTypePNG)) throw new Error('PNG clipboard write failed');
 }`;
+var SAVE_SCRIPT = `ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+  const data = $.NSData.dataWithContentsOfFile(argv[0]);
+  if (!data || data.isNil()) throw new Error('PNG data is unavailable');
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  app.activateIgnoringOtherApps(true);
+  const panel = $.NSSavePanel.savePanel;
+  panel.nameFieldStringValue = 'compose-previews.png';
+  panel.allowedFileTypes = $.NSArray.arrayWithObject($('png'));
+  panel.allowsOtherFileTypes = false;
+  const response = panel.runModal;
+  if (response === $.NSModalResponseCancel) return 'cancelled';
+  if (response !== $.NSModalResponseOK) throw new Error('Unexpected save response');
+  const url = panel.URL;
+  if (!url || url.isNil() || !data.writeToURLAtomically(url, true)) throw new Error('PNG write failed');
+  return 'saved';
+}`;
 var executableAvailable = (path) => {
   try {
     accessSync(path, constants.X_OK);
@@ -349,12 +389,23 @@ var executableAvailable = (path) => {
   }
 };
 var execute = (executable, args, options) => new Promise((resolve2, reject) => {
-  execFile(executable, args, options, (error, _stdout, stderr) => {
-    if (error)
-      reject(new Error(String(stderr || error.message).slice(0, 2048)));
-    else
-      resolve2();
+  let finish;
+  let closed = !options.signal;
+  const child = execFile(executable, args, options, (error, stdout, stderr) => {
+    finish = () => {
+      if (error)
+        reject(new Error(String(stderr || error.message).slice(0, 2048)));
+      else
+        resolve2(stdout);
+    };
+    if (closed)
+      finish();
   });
+  if (options.signal)
+    child.once("close", () => {
+      closed = true;
+      finish?.();
+    });
 });
 
 class MacNativeImageActions {
@@ -366,7 +417,8 @@ class MacNativeImageActions {
     if ((this.options.platform ?? process.platform) !== "darwin")
       return { copyPng: false, revealInFinder: false };
     const available = this.options.executableAvailable ?? executableAvailable;
-    return { copyPng: available("/usr/bin/osascript"), revealInFinder: available("/usr/bin/open") };
+    const copyPng = available("/usr/bin/osascript");
+    return { copyPng, revealInFinder: available("/usr/bin/open"), ...copyPng ? { savePng: true } : {} };
   }
   async copyPng(path) {
     if (!this.capabilities().copyPng)
@@ -377,6 +429,27 @@ class MacNativeImageActions {
     if (!this.capabilities().revealInFinder)
       throw new NativeImageError(501, "Revealing an image in Finder is unavailable on this system");
     await this.invoke("/usr/bin/open", ["-R", path], "Failed to reveal the image in Finder");
+  }
+  async savePng(path, signal) {
+    if (!this.capabilities().savePng)
+      throw new NativeImageError(501, "Saving PNG is unavailable on this system");
+    try {
+      signal.throwIfAborted();
+      const stdout = await (this.options.execute ?? execute)("/usr/bin/osascript", ["-l", "JavaScript", "-e", SAVE_SCRIPT, path], {
+        shell: false,
+        timeout: GALLERY_SAVE_TIMEOUT_MS,
+        maxBuffer: 16 * 1024,
+        killSignal: "SIGKILL",
+        signal
+      });
+      if (stdout === "saved" || stdout === `saved
+`)
+        return "saved";
+      if (stdout === "cancelled" || stdout === `cancelled
+`)
+        return "cancelled";
+    } catch {}
+    throw new NativeImageError(502, "Failed to save gallery PNG");
   }
   async invoke(executable, args, message) {
     try {
@@ -715,13 +788,351 @@ class RunManager {
   }
 }
 
+// service/gallery.ts
+var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+var PNG_HEADER_BYTES = 33;
+var MAX_PNG_CHUNKS = 4096;
+var MAX_UPLOADS = 2;
+var MAX_RECENT_UPLOADS = 128;
+var UPLOAD_TTL_MS = 60000;
+var MAX_BASE64_CHARS = Math.ceil(GALLERY_COPY_CHUNK_BYTES / 3) * 4;
+var CRC_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
+  for (let bit = 0;bit < 8; bit++)
+    value = value >>> 1 ^ (value & 1 ? 3988292384 : 0);
+  return value;
+});
+function validCrc(bytes, start, end) {
+  let crc = 4294967295;
+  for (let i = start;i < end; i++)
+    crc = crc >>> 8 ^ CRC_TABLE[(crc ^ bytes[i]) & 255];
+  return (crc ^ 4294967295) >>> 0 === bytes.readUInt32BE(end);
+}
+function invalidPng() {
+  throw new ApiError(400, "Invalid PNG");
+}
+function pngHeader(bytes) {
+  if (bytes.length < PNG_HEADER_BYTES || !bytes.subarray(0, 8).equals(PNG_SIGNATURE) || bytes.readUInt32BE(8) !== 13 || bytes.toString("latin1", 12, 16) !== "IHDR" || !validCrc(bytes, 12, 29))
+    invalidPng();
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (!width || !height || width > GALLERY_MAX_IMAGE_DIMENSION || height > GALLERY_MAX_IMAGE_DIMENSION || width * height > GALLERY_MAX_IMAGE_PIXELS)
+    throw new ApiError(413, "PNG dimensions exceed the gallery limit");
+  const [depth, color, compression, filter, interlace] = bytes.subarray(24, 29);
+  const depths = color === 0 ? [1, 2, 4, 8, 16] : color === 3 ? [1, 2, 4, 8] : color === 2 || color === 4 || color === 6 ? [8, 16] : [];
+  if (!depths.includes(depth) || compression !== 0 || filter !== 0 || interlace !== 0 && interlace !== 1)
+    invalidPng();
+  return { width, height, depth, color };
+}
+function validateCompletePng(bytes) {
+  const { depth, color } = pngHeader(bytes);
+  let palette = false;
+  let imageDataBytes = 0;
+  let idatEnded = false;
+  let sawIdat = false;
+  for (let offset = PNG_HEADER_BYTES, count = 1;count < MAX_PNG_CHUNKS && offset + 12 <= bytes.length; count++) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.toString("latin1", offset + 4, offset + 8);
+    const end = offset + 8 + length;
+    if (end + 4 > bytes.length || !/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type) || !validCrc(bytes, offset + 4, end))
+      invalidPng();
+    if (type === "IEND") {
+      if (length === 0 && imageDataBytes > 0 && end + 4 === bytes.length)
+        return;
+      invalidPng();
+    }
+    if (type === "IDAT") {
+      if (idatEnded || color === 3 && !palette)
+        invalidPng();
+      imageDataBytes += length;
+      sawIdat = true;
+    } else {
+      if (sawIdat)
+        idatEnded = true;
+      if (type === "PLTE") {
+        if (palette || sawIdat || color === 0 || color === 4 || !length || length % 3 !== 0 || length > 768 || color === 3 && length / 3 > 2 ** depth)
+          invalidPng();
+        palette = true;
+      } else if (/^[A-Z]/.test(type))
+        invalidPng();
+    }
+    offset = end + 4;
+  }
+  invalidPng();
+}
+function safeAbsolutePath(value) {
+  return !!value && value.length <= GALLERY_MAX_PATH_CHARS && isAbsolute3(value) && !/[\u0000-\u001f\u007f]/u.test(value) && !value.includes(sep === "/" ? "\\" : "/") && !value.split(sep).some((segment) => segment === "." || segment === "..");
+}
+function unavailableImage() {
+  return new ApiError(404, "Gallery image is unavailable");
+}
+async function readRange(file, size, position) {
+  const bytes = Buffer.allocUnsafe(size);
+  for (let at = 0;at < size; ) {
+    const { bytesRead } = await file.read(bytes, at, size - at, position + at);
+    if (!bytesRead)
+      throw unavailableImage();
+    at += bytesRead;
+  }
+  return bytes;
+}
+var SAVE_UNAVAILABLE = "Saving PNG is unavailable on this system";
+
+class TemporaryPngCleanupError extends ApiError {
+  constructor() {
+    super(500, "Failed to clean up the temporary gallery PNG");
+  }
+}
+async function withTemporaryPng(png, use, signal) {
+  let directory;
+  try {
+    signal?.throwIfAborted();
+    directory = await mkdtemp(join2(tmpdir(), "compose-preview-gallery-"));
+    const file = join2(directory, "gallery.png");
+    await writeFile(file, png, { flag: "wx", mode: 384, ...signal ? { signal } : {} });
+    signal?.throwIfAborted();
+    return await use(file);
+  } finally {
+    if (directory) {
+      try {
+        await rm(directory, { recursive: true, force: true });
+      } catch {
+        throw new TemporaryPngCleanupError;
+      }
+    }
+  }
+}
+
+class GalleryService {
+  native;
+  emitSave;
+  uploads = new Map;
+  recent = new Map;
+  picker;
+  stopping = false;
+  constructor(native, emitSave) {
+    this.native = native;
+    this.emitSave = emitSave;
+  }
+  async image(directory, path, offsetText) {
+    if (!safeAbsolutePath(directory) || !safeAbsolutePath(path))
+      throw unavailableImage();
+    if (!/^\d{1,8}$/.test(offsetText))
+      throw new ApiError(400, "Invalid offset");
+    const offset = Number(offsetText);
+    const rel = relative2(directory, path);
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute3(rel) || !rel.endsWith(".png")) {
+      throw unavailableImage();
+    }
+    const parts = rel.split(sep);
+    const renders = parts.findIndex((part, i) => part === "build" && parts[i + 1] === "compose-previews" && parts[i + 2] === "renders");
+    if (renders < 0 || renders + 3 >= parts.length)
+      throw unavailableImage();
+    try {
+      const workspace = await realpath(directory);
+      const renderer = join2(workspace, ...parts.slice(0, renders + 3));
+      const candidate = join2(workspace, rel);
+      if (await realpath(renderer) !== renderer || await realpath(candidate) !== candidate)
+        throw unavailableImage();
+      const before = await lstat(candidate, { bigint: true });
+      if (!before.isFile())
+        throw unavailableImage();
+      const file = await open(candidate, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0) | (constants3.O_NONBLOCK ?? 0));
+      try {
+        const stat = await file.stat({ bigint: true });
+        const current = await lstat(candidate, { bigint: true });
+        if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || current.dev !== stat.dev || current.ino !== stat.ino || !current.isFile() || await realpath(renderer) !== renderer || await realpath(candidate) !== candidate)
+          throw unavailableImage();
+        if (stat.size < PNG_HEADER_BYTES)
+          throw unavailableImage();
+        if (stat.size > GALLERY_MAX_IMAGE_BYTES)
+          throw new ApiError(413, "PNG exceeds the gallery size limit");
+        const total = Number(stat.size);
+        if (offset >= total)
+          throw new ApiError(400, "Offset is outside the image");
+        const size = Math.min(total - offset, GALLERY_IMAGE_CHUNK_BYTES);
+        const header = await readRange(file, PNG_HEADER_BYTES, 0);
+        const { width, height } = pngHeader(header);
+        const bytes = offset === 0 ? Buffer.concat([header, await readRange(file, size - PNG_HEADER_BYTES, PNG_HEADER_BYTES)], size) : await readRange(file, size, offset);
+        const after = await file.stat({ bigint: true });
+        if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs)
+          throw unavailableImage();
+        return {
+          data: bytes.toString("base64"),
+          offset,
+          next: offset + size < total ? offset + size : null,
+          total,
+          mime: "image/png",
+          width,
+          height
+        };
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if (error instanceof ApiError)
+        throw error;
+      throw unavailableImage();
+    }
+  }
+  requireClipboard() {
+    this.requireRunning();
+    try {
+      if (this.native.capabilities().copyPng)
+        return;
+    } catch {}
+    throw new ApiError(501, "Copying PNG to the clipboard is unavailable on this system");
+  }
+  requireSave() {
+    this.requireRunning();
+    try {
+      if (typeof this.native.savePng === "function" && this.native.capabilities().savePng)
+        return;
+    } catch {}
+    throw new ApiError(501, SAVE_UNAVAILABLE);
+  }
+  clipboard(input) {
+    return this.receive(input, "clipboard");
+  }
+  save(input) {
+    return this.receive(input, "save");
+  }
+  requireRunning() {
+    if (this.stopping)
+      throw new ApiError(503, "The gallery service is shutting down");
+  }
+  async receive(input, action) {
+    if (action === "save")
+      this.requireSave();
+    else
+      this.requireClipboard();
+    const invalidChunk = `Invalid gallery ${action} chunk`;
+    if (!input || typeof input !== "object" || !("id" in input) || !("offset" in input) || !("total" in input) || !("data" in input) || typeof input.id !== "string" || input.id.length !== 36 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id) || typeof input.offset !== "number" || !Number.isSafeInteger(input.offset) || input.offset < 0 || typeof input.total !== "number" || !Number.isSafeInteger(input.total) || input.total <= 0 || typeof input.data !== "string" || !input.data || input.data.length > MAX_BASE64_CHARS || input.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.data)) {
+      throw new ApiError(400, invalidChunk);
+    }
+    const { offset, total, data } = input;
+    const id = input.id.toLowerCase();
+    if (total > GALLERY_COPY_MAX_BYTES)
+      throw new ApiError(413, `PNG exceeds the ${action} size limit`);
+    const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+    if (!size || size > GALLERY_COPY_CHUNK_BYTES || offset > total - size) {
+      throw new ApiError(400, invalidChunk);
+    }
+    const now = Date.now();
+    for (const [key, until] of this.recent)
+      if (until <= now)
+        this.recent.delete(key);
+    for (const [key, pending] of this.uploads) {
+      if (pending.timer && pending.expires <= now)
+        this.expire(key, pending);
+    }
+    if (this.recent.has(id))
+      throw new ApiError(409, `Gallery ${action} upload has already ended`);
+    let upload = this.uploads.get(id);
+    if (upload ? upload.action !== action || !upload.timer || upload.buffer.length !== total || upload.next !== offset : offset !== 0) {
+      throw new ApiError(409, `Unexpected gallery ${action} chunk`);
+    }
+    if (!upload && (this.uploads.size >= MAX_UPLOADS || this.recent.size + this.uploads.size >= MAX_RECENT_UPLOADS)) {
+      throw new ApiError(429, `Too many gallery ${action} uploads; try again shortly`);
+    }
+    const decoded = Buffer.from(data, "base64");
+    if (decoded.toString("base64") !== data)
+      throw new ApiError(400, invalidChunk);
+    if (!upload) {
+      upload = { id: input.id, action, buffer: Buffer.allocUnsafe(total), next: 0, expires: now + UPLOAD_TTL_MS };
+      const pending = upload;
+      upload.timer = setTimeout(() => this.expire(id, pending), UPLOAD_TTL_MS);
+      upload.timer.unref();
+      this.uploads.set(id, upload);
+    }
+    decoded.copy(upload.buffer, offset);
+    upload.next += decoded.length;
+    if (upload.next < total)
+      return { next: upload.next };
+    clearTimeout(upload.timer);
+    delete upload.timer;
+    if (action === "save") {
+      try {
+        if (this.picker)
+          throw new ApiError(409, "A gallery save dialog is already open");
+        validateCompletePng(upload.buffer);
+        const controller = new AbortController;
+        const accepted = upload;
+        const done = Promise.resolve().then(() => this.finishSave(id, accepted, controller.signal));
+        this.picker = { controller, done };
+        return { next: null };
+      } catch (error) {
+        this.retire(id);
+        throw error;
+      }
+    }
+    try {
+      validateCompletePng(upload.buffer);
+      await this.copy(upload.buffer);
+      return { next: null };
+    } finally {
+      this.retire(id);
+    }
+  }
+  shutdown() {
+    this.stopping = true;
+    for (const [id, upload] of this.uploads)
+      if (upload.timer)
+        this.expire(id, upload);
+    const active2 = this.picker;
+    active2?.controller.abort();
+    return active2?.done ?? Promise.resolve();
+  }
+  retire(id) {
+    this.uploads.delete(id);
+    this.recent.set(id, Date.now() + UPLOAD_TTL_MS);
+  }
+  expire(id, upload) {
+    if (!upload.timer || this.uploads.get(id) !== upload)
+      return;
+    clearTimeout(upload.timer);
+    this.retire(id);
+  }
+  async finishSave(id, upload, signal) {
+    let result = "failed";
+    try {
+      await withTemporaryPng(upload.buffer, async (path) => {
+        if (!this.native.savePng)
+          throw new ApiError(501, SAVE_UNAVAILABLE);
+        const outcome = await this.native.savePng(path, signal);
+        if (outcome === "saved" || outcome === "cancelled")
+          result = outcome;
+      }, signal);
+    } catch (error) {
+      if (error instanceof TemporaryPngCleanupError)
+        console.warn("Failed to clean up the temporary gallery PNG");
+    }
+    this.retire(id);
+    delete this.picker;
+    try {
+      this.emitSave?.({ id: upload.id, result });
+    } catch {}
+  }
+  async copy(png) {
+    try {
+      await withTemporaryPng(png, (path) => this.native.copyPng(path));
+    } catch (error) {
+      if (error instanceof TemporaryPngCleanupError)
+        throw error;
+      if (error instanceof NativeImageError && error.status === 501) {
+        throw new ApiError(501, "Copying PNG to the clipboard is unavailable on this system");
+      }
+      throw new ApiError(502, "Failed to copy gallery PNG to the clipboard");
+    }
+  }
+}
+
 // service/http.ts
 import { createServer } from "node:http";
 
 // service/files.ts
 import { spawn as spawn2 } from "node:child_process";
-import { lstat, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute as isAbsolute3, join as join2, relative as relative2, resolve as resolve2, sep } from "node:path";
+import { lstat as lstat2, realpath as realpath2, stat } from "node:fs/promises";
+import { basename, isAbsolute as isAbsolute4, join as join3, relative as relative3, resolve as resolve2, sep as sep2 } from "node:path";
 var limit = 20;
 var maxOutput = 8 * 1024 * 1024;
 var searchTimeout = 15000;
@@ -799,10 +1210,10 @@ async function listFiles(root, scope) {
   });
 }
 async function projectRoot(directory) {
-  if (typeof directory !== "string" || !isAbsolute3(directory))
+  if (typeof directory !== "string" || !isAbsolute4(directory))
     throw new ApiError(400, "An open project directory is required");
   try {
-    const root = await realpath(directory);
+    const root = await realpath2(directory);
     if (!(await stat(root)).isDirectory())
       throw new Error;
     return root;
@@ -811,11 +1222,11 @@ async function projectRoot(directory) {
   }
 }
 async function fileInProject(root, path) {
-  const canonical = await realpath(path);
-  const rel = relative2(root, canonical);
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute3(rel) || !canonical.endsWith(".kt") || !(await stat(canonical)).isFile())
+  const canonical = await realpath2(path);
+  const rel = relative3(root, canonical);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute4(rel) || !canonical.endsWith(".kt") || !(await stat(canonical)).isFile())
     throw new Error;
-  return { path: canonical, relativePath: rel.split(sep).join("/") };
+  return { path: canonical, relativePath: rel.split(sep2).join("/") };
 }
 async function resolveFile(input) {
   if (!input || typeof input !== "object")
@@ -844,10 +1255,10 @@ async function searchFiles(input) {
   const result = await listFiles(root, scope);
   const candidates = result.entries.flatMap((entry) => {
     const path = resolve2(root, entry);
-    const rel = relative2(root, path);
-    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute3(rel) || rel.split(sep).includes(".git") || !rel.endsWith(".kt"))
+    const rel = relative3(root, path);
+    if (!rel || rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute4(rel) || rel.split(sep2).includes(".git") || !rel.endsWith(".kt"))
       return [];
-    const rank = score(rel.split(sep).join("/"), query);
+    const rank = score(rel.split(sep2).join("/"), query);
     return Number.isFinite(rank) ? [{ path, rel, rank }] : [];
   });
   candidates.sort((a, b) => a.rank - b.rank || a.rel.localeCompare(b.rel));
@@ -855,9 +1266,9 @@ async function searchFiles(input) {
   for (const candidate of candidates) {
     try {
       let current = root;
-      for (const part of candidate.rel.split(sep)) {
-        current = join2(current, part);
-        if ((await lstat(current)).isSymbolicLink())
+      for (const part of candidate.rel.split(sep2)) {
+        current = join3(current, part);
+        if ((await lstat2(current)).isSymbolicLink())
           throw new Error;
       }
       const file = await fileInProject(root, candidate.path);
@@ -872,13 +1283,21 @@ async function searchFiles(input) {
 }
 
 // service/http.ts
-async function body(request) {
+async function body(request, galleryLimit) {
+  const limit2 = galleryLimit ?? 16 * 1024;
+  if (galleryLimit !== undefined && Number(request.headers["content-length"]) > limit2) {
+    request.resume();
+    throw new ApiError(413, "Request too large");
+  }
   const chunks = [];
   let size = 0;
-  for await (const chunk of request) {
+  for await (const chunk of galleryLimit === undefined ? request : request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 16 * 1024)
+    if (size > limit2) {
+      if (galleryLimit !== undefined)
+        request.resume();
       throw new ApiError(413, "Request too large");
+    }
     chunks.push(Buffer.from(chunk));
   }
   try {
@@ -887,7 +1306,7 @@ async function body(request) {
     throw new ApiError(400, "Invalid JSON");
   }
 }
-function createApi(manager, token) {
+function createApi(manager, token, gallery) {
   if (!token)
     throw new Error("OPENCHAMBER_SERVICE_TOKEN is missing");
   return createServer(async (request, response) => {
@@ -903,6 +1322,19 @@ function createApi(manager, token) {
         return send(200, { ok: true });
       if (request.method === "GET" && url.pathname === "/capabilities")
         return send(200, manager.capabilities());
+      if (gallery && request.method === "GET" && url.pathname === GALLERY_IMAGE_PATH) {
+        const query = url.searchParams;
+        return send(200, await gallery.image(query.get("directory"), query.get("path"), query.get("offset") ?? "0"));
+      }
+      if (gallery && request.method === "POST" && (url.pathname === GALLERY_CLIPBOARD_PATH || url.pathname === GALLERY_SAVE_PATH)) {
+        const save = url.pathname === GALLERY_SAVE_PATH;
+        if (save)
+          gallery.requireSave();
+        else
+          gallery.requireClipboard();
+        const input = await body(request, GALLERY_COPY_BODY_BYTES);
+        return send(200, await (save ? gallery.save(input) : gallery.clipboard(input)));
+      }
       if (request.method === "POST" && url.pathname === "/files/search")
         return send(200, await searchFiles(await body(request)));
       if (request.method === "POST" && url.pathname === "/files/resolve")
@@ -944,17 +1376,28 @@ var port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error("Invalid OPENCHAMBER_SERVICE_PORT");
 var packageDirectory = resolve3(fileURLToPath(new URL("..", import.meta.url)));
-var dataDir = resolve3(process.env.OPENCHAMBER_SERVICE_DATA_DIR || join3(homedir2(), ".local", "share", "openchamber-compose-preview"));
-var inside = relative3(packageDirectory, dataDir);
-if (!inside || !inside.startsWith("..") && !isAbsolute4(inside))
+var dataDir = resolve3(process.env.OPENCHAMBER_SERVICE_DATA_DIR || join4(homedir2(), ".local", "share", "openchamber-compose-preview"));
+var inside = relative4(packageDirectory, dataDir);
+if (!inside || !inside.startsWith("..") && !isAbsolute5(inside))
   throw new Error("Service data must be outside the package");
 var host = createServiceHost({ env: process.env });
-var manager = new RunManager({ dataDir, emit: (id, version) => {
+var nativeImageActions = new MacNativeImageActions;
+var manager = new RunManager({ dataDir, nativeImageActions, emit: (id, version) => {
   host.emit(RUN_EVENT, { id, version }).catch(() => {});
 } });
-var server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? "");
+var gallery = new GalleryService(nativeImageActions, (event) => {
+  host.emit(GALLERY_SAVE_EVENT, { id: event.id, result: event.result }).catch(() => {});
+});
+var server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? "", gallery);
 server.listen(port, "127.0.0.1");
-host.setInstructions(null, "When the user explicitly asks to show a Compose Preview, display each available requested capture inline using Markdown: ![Preview name](actual pngPath). Use the actual PNG path returned by the renderer; do not copy the image unnecessarily. Report the render command exit status accurately, and do not claim success when rendering failed.").catch((error) => {
+host.setInstructions(null, [
+  "When the user asks to show rendered Compose previews, prefer one ComposePreview component in an openui-lang block (with root = Stack([...])) when the component is available and the PNGs are in the current workspace under build/compose-previews/renders.",
+  'ComposePreview(groups, title, footer): groups is a JSON-encoded string containing an array of { "label": "Screen name", "items": [{ "path": "/absolute/pngPath", "label": "Variant name" }] }. Use the actual paths returned by the renderer. Keep related captures in the same group.',
+  "The title and footer are optional. Leave the footer empty unless a short caption would be useful to someone seeing only the exported PNG. Use the user’s wording if given, and omit generic headings or repeated information.",
+  "Keep commands, exit codes, errors, and technical explanations out of the title and footer. Report the render exit status accurately in normal reply text outside the block, even if some PNGs are available. If the locale distinguishes captures, put it in the relevant image label.",
+  "If the component or its PNG locations are unsupported, show the available captures in Markdown: ![Preview name](actual pngPath). Do not copy images unnecessarily."
+].join(`
+`)).catch((error) => {
   console.error("Could not register Compose Preview agent instructions:", error);
 });
 var stopping = false;
@@ -962,6 +1405,7 @@ var shutdown = () => {
   if (stopping)
     return;
   stopping = true;
+  gallery.shutdown();
   manager.shutdown();
   server.close();
   setTimeout(() => process.exit(0), 1800);

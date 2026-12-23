@@ -1,6 +1,6 @@
 {
   "name": "compose-preview",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Render Compose previews from a Kotlin file in the current OpenChamber workspace",
   "license": "MIT",
   "repository": {
@@ -10,7 +10,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
+    "build": "openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle blocks/gallery/main.ts blocks/gallery/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "guest-check": "openchamber-guest-check"
@@ -23,6 +23,7 @@
       "panel": { "entry": "panel/index.html", "mobile": true },
       "page": true,
       "actions": [{ "id": "render-preview", "label": "Render previews", "where": "file", "mode": "open" }],
+      "blocks": [{ "name": "ComposePreview", "description": "Shows grouped, already rendered Compose PNGs. Pass groups as JSON; title and footer are optional.", "args": ["groups", "title", "footer"], "entry": "blocks/gallery/index.html", "height": 240 }],
       "service": { "entry": "service/main.js", "runtime": "host", "keepRunning": true, "permissions": { "exec": ["compose-render", "compose-preview", "osascript", "open", "rg"] } },
       "instructions": true,
       "attach": false

@@ -638,7 +638,7 @@ function render() {
           }
         );
       };
-      if (canCopyPng) iconButton(actions, 'Copy PNG', 'image', () => nativeAction('copyPng'));
+      if (canCopyPng) iconButton(actions, 'Copy image', 'image', () => nativeAction('copyPng'));
       if (canRevealInFinder) iconButton(actions, 'Show in Finder', 'finder', () => nativeAction('revealInFinder'));
       info.append(actions);
     }

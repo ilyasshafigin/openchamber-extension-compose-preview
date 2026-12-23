@@ -11,6 +11,7 @@ export interface FileSearchResult {
 export interface ImageCapabilities {
   copyPng: boolean;
   revealInFinder: boolean;
+  savePng?: boolean;
 }
 export interface CaptureView {
   id: string;
