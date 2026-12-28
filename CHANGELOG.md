@@ -1,18 +1,23 @@
 # Changelog
 
-## [0.5.0] - 2026-12-23
+## [0.5.1]
+
+- Click an enlarged preview again to return to the gallery.
+- Fit the enlarged viewer to its contents up to OpenChamber's height limit, with internal scrolling for taller images.
+
+## [0.5.0]
 
 - Show rendered previews in one adaptive, grouped gallery in chat, with optional title and footer text and click-to-enlarge images.
 - Add **Copy image** to copy the entire gallery as one PNG on supported macOS hosts, with confirmation in an OpenChamber notification.
 - Add **Save As…** to save the entire chat gallery as one PNG using the save dialog on the Mac running OpenChamber.
 - Add Previous/Next and arrow-key navigation in the enlarged viewer, with **Copy image** for the current preview.
 
-## [0.4.0] - 2026-12-23
+## [0.4.0]
 
 - Use `compose-render` with fallback to the legacy `compose-preview` CLI.
 - Update sample project dependencies.
 
-## [0.3.0] - 2026-11-30
+## [0.3.0]
 
 - Add the Compose Preview extension and sample Compose project.
 - Add a screenshot of the sample previews.

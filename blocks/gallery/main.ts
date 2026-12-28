@@ -89,10 +89,10 @@ async function request<T>(method: 'GET' | 'POST', path: string, data?: unknown, 
 }
 function closeZoom() {
   if (overlay) overlay.hidden = true;
-  overlay?.querySelector('.viewer-image')?.replaceChildren();
+  overlay?.querySelector('.zoom-out')?.replaceChildren();
   viewerItem = null; viewerSession++;
   app.querySelector('.gallery')?.classList.remove('zooming');
-  zoomTrigger?.focus(); zoomTrigger = null;
+  zoomTrigger?.focus({ preventScroll: true }); zoomTrigger = null;
 }
 function updateViewerNavigation() {
   if (!overlay) return;
@@ -108,8 +108,10 @@ function showViewerItem(item: ItemState) {
   const heading = overlay.querySelector('.viewer-head span');
   if (heading) heading.textContent = `${item.group} · ${item.label}`;
   const stage = overlay.querySelector<HTMLElement>('.viewer-image');
-  const image = node('img'); image.src = item.url; image.alt = `${item.group}, ${item.label}`;
-  stage?.replaceChildren(image);
+  const button = stage?.querySelector('.zoom-out');
+  button?.setAttribute('aria-label', `Close enlarged preview of ${item.group}, ${item.label}`);
+  const image = node('img'); image.src = item.url; image.alt = '';
+  button?.replaceChildren(image);
   if (stage) { stage.scrollTop = 0; stage.scrollLeft = 0; }
   const feedback = overlay.querySelector('.viewer-status');
   if (feedback) feedback.textContent = '';
@@ -194,13 +196,17 @@ function createView() {
   close.type = 'button'; close.title = 'Close'; close.setAttribute('aria-label', 'Close');
   close.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="display:block"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
   close.addEventListener('click', closeZoom);
+  const stage = node('div', 'viewer-image'), zoomOut = node('button', 'zoom-out');
+  zoomOut.type = 'button';
+  zoomOut.addEventListener('click', closeZoom);
+  stage.append(zoomOut);
   caption.setAttribute('aria-live', 'polite');
   const actions = node('div', 'viewer-actions'), previous = node('button', 'viewer-control previous', 'Previous'), next = node('button', 'viewer-control next', 'Next');
   previous.type = next.type = 'button';
   previous.addEventListener('click', () => moveViewer(-1)); next.addEventListener('click', () => moveViewer(1));
   const feedback = node('div', 'viewer-status'); feedback.setAttribute('role', 'status');
   actions.append(previous, next, node('div', 'viewer-copy-slot'));
-  head.append(caption, close); viewer.append(head, node('div', 'viewer-image'), actions, feedback); overlay.append(viewer);
+  head.append(caption, close); viewer.append(head, stage, actions, feedback); overlay.append(viewer);
   overlay.addEventListener('click', event => { if (event.target === overlay) closeZoom(); });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeZoom(); }

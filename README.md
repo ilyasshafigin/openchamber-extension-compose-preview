@@ -83,8 +83,10 @@ to prefer one `ComposePreview` block when the component is available and the PNG
 are in the current workspace under a module's
 `build/compose-previews/renders` directory.
 The block displays the existing PNGs in labeled groups; the agent may add a title
-or footer when useful. Clicking an image enlarges it inside the block. A gallery
-supports up to 12 groups and 24 images.
+or footer when useful. Clicking an image enlarges it inside the block; clicking
+the enlarged image again returns to the gallery. The viewer fits the image and
+controls up to OpenChamber's chat block height limit; taller images scroll inside
+the viewer. A gallery supports up to 12 groups and 24 images.
 In the enlarged viewer, **Previous**/**Next** buttons or the left/right arrow keys
 navigate among loaded previews. The viewer's **Copy image** copies only the current
 PNG to the supported macOS service host's clipboard; the gallery header's
