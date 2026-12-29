@@ -3,12 +3,13 @@ import { lstat, mkdtemp, open, realpath, rm, writeFile, type FileHandle } from '
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
-  GALLERY_COPY_CHUNK_BYTES, GALLERY_COPY_MAX_BYTES, GALLERY_IMAGE_CHUNK_BYTES, GALLERY_MAX_IMAGE_BYTES,
+  GALLERY_COPY_CHUNK_BYTES, GALLERY_COPY_MAX_BYTES, GALLERY_EXPORT_MAX_PIXELS, GALLERY_IMAGE_CHUNK_BYTES, GALLERY_MAX_IMAGE_BYTES,
   GALLERY_MAX_IMAGE_DIMENSION, GALLERY_MAX_IMAGE_PIXELS, GALLERY_MAX_PATH_CHARS,
   type GalleryCopyResult, type GalleryImageChunk, type GallerySaveEvent,
 } from '../shared/gallery';
 import { ApiError } from './manager';
 import { NativeImageError, type NativeImageActions } from './native-images';
+import { jpegHeader, webpHeader } from './gallery-headers';
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const PNG_HEADER_BYTES = 33;
@@ -30,14 +31,14 @@ function validCrc(bytes: Buffer, start: number, end: number) {
 
 function invalidPng(): never { throw new ApiError(400, 'Invalid PNG'); }
 
-function pngHeader(bytes: Buffer) {
+function pngHeader(bytes: Buffer, maxPixels = GALLERY_MAX_IMAGE_PIXELS) {
   if (bytes.length < PNG_HEADER_BYTES || !bytes.subarray(0, 8).equals(PNG_SIGNATURE) ||
       bytes.readUInt32BE(8) !== 13 || bytes.toString('latin1', 12, 16) !== 'IHDR' ||
       !validCrc(bytes, 12, 29)) invalidPng();
   const width = bytes.readUInt32BE(16);
   const height = bytes.readUInt32BE(20);
   if (!width || !height || width > GALLERY_MAX_IMAGE_DIMENSION || height > GALLERY_MAX_IMAGE_DIMENSION ||
-      width * height > GALLERY_MAX_IMAGE_PIXELS) throw new ApiError(413, 'PNG dimensions exceed the gallery limit');
+      width * height > maxPixels) throw new ApiError(413, 'PNG dimensions exceed the gallery limit');
   const [depth, color, compression, filter, interlace] = bytes.subarray(24, 29);
   const depths = color === 0 ? [1, 2, 4, 8, 16] : color === 3 ? [1, 2, 4, 8] :
     color === 2 || color === 4 || color === 6 ? [8, 16] : [];
@@ -46,7 +47,7 @@ function pngHeader(bytes: Buffer) {
 }
 
 function validateCompletePng(bytes: Buffer) {
-  const { depth, color } = pngHeader(bytes);
+  const { depth, color } = pngHeader(bytes, GALLERY_EXPORT_MAX_PIXELS);
   let palette = false;
   let imageDataBytes = 0;
   let idatEnded = false;
@@ -142,7 +143,8 @@ export class GalleryService {
     if (!/^\d{1,8}$/.test(offsetText)) throw new ApiError(400, 'Invalid offset');
     const offset = Number(offsetText);
     const rel = relative(directory, path);
-    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !rel.endsWith('.png')) {
+    const extension = /\.(png|jpe?g|webp)$/i.exec(rel)?.[1]?.toLowerCase();
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !extension) {
       throw unavailableImage();
     }
     const parts = rel.split(sep);
@@ -166,20 +168,18 @@ export class GalleryService {
         if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino ||
             current.dev !== stat.dev || current.ino !== stat.ino || !current.isFile() ||
             await realpath(renderer) !== renderer || await realpath(candidate) !== candidate) throw unavailableImage();
-        if (stat.size < PNG_HEADER_BYTES) throw unavailableImage();
-        if (stat.size > GALLERY_MAX_IMAGE_BYTES) throw new ApiError(413, 'PNG exceeds the gallery size limit');
+        if (stat.size < (extension === 'png' ? PNG_HEADER_BYTES : 1)) throw unavailableImage();
+        if (stat.size > GALLERY_MAX_IMAGE_BYTES) throw new ApiError(413, `${extension === 'png' ? 'PNG' : 'Image'} exceeds the gallery size limit`);
         const total = Number(stat.size);
         if (offset >= total) throw new ApiError(400, 'Offset is outside the image');
         const size = Math.min(total - offset, GALLERY_IMAGE_CHUNK_BYTES);
-        const header = await readRange(file, PNG_HEADER_BYTES, 0);
-        const { width, height } = pngHeader(header);
-        const bytes = offset === 0
-          ? Buffer.concat([header, await readRange(file, size - PNG_HEADER_BYTES, PNG_HEADER_BYTES)], size)
-          : await readRange(file, size, offset);
+        const { width, height } = extension === 'png' ? pngHeader(await readRange(file, PNG_HEADER_BYTES, 0)) :
+          extension === 'webp' ? await webpHeader(file, total) : await jpegHeader(file, total);
+        const bytes = await readRange(file, size, offset);
         const after = await file.stat({ bigint: true });
         if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs) throw unavailableImage();
         return { data: bytes.toString('base64'), offset, next: offset + size < total ? offset + size : null,
-          total, mime: 'image/png', width, height };
+          total, mime: extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg', width, height };
       } finally { await file.close(); }
     } catch (error) {
       if (error instanceof ApiError) throw error;

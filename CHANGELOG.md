@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0]
+
+- Accept local JPEG and static WebP images alongside PNG in chat galleries.
+- Raise the loading limits per gallery to 128 MiB and 80 million pixels.
+- Export up to eight previews per row within each group, independent of chat width. PNG export uses 3× when it fits, with 2× and 1× fallbacks and a larger canvas limit.
+- Keep export buttons and enlarged-view controls visible while scrolling, without a full-width bar.
+
 ## [0.5.1]
 
 - Click an enlarged preview again to return to the gallery.

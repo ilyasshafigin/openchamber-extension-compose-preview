@@ -1,10 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { EXPORT_MAX_HEIGHT, EXPORT_MAX_PIXELS, galleryLayout } from '../blocks/gallery/layout';
-import { GALLERY_MAX_IMAGE_DIMENSION, GALLERY_MAX_IMAGE_PIXELS } from '../shared/gallery';
+import { GALLERY_EXPORT_MAX_PIXELS, GALLERY_MAX_IMAGE_DIMENSION, GALLERY_MAX_IMAGE_PIXELS } from '../shared/gallery';
 
 const measure = (text: string) => text.length * 10;
-const wide = { gridWidth: 560, cellWidth: 128, columnGap: 16, rowGap: 16, padding: 16, scale: 2 };
-const narrow = { ...wide, gridWidth: 272 };
 const groups = [
   { label: 'Trails', items: [{ label: 'Light', width: 900, height: 1500 }, { label: 'Dark', width: 1200, height: 600 }, { label: 'Wide', width: 800, height: 400 }, { label: 'Another', width: 300, height: 900 }] },
   { label: 'Saved', items: [{ label: 'Light', width: 1000, height: 1000 }] },
@@ -12,10 +10,10 @@ const groups = [
 
 describe('gallery export layout', () => {
   test('keeps all images in group order and preserves aspect ratios', () => {
-    const layout = galleryLayout(groups, '', '', narrow, measure);
+    const layout = galleryLayout(groups, '', '', measure);
     expect(layout.width).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
     expect(layout.height).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
-    expect(layout.width * layout.height).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_PIXELS);
+    expect(layout.width * layout.height).toBeLessThanOrEqual(GALLERY_EXPORT_MAX_PIXELS);
     expect(layout.images.map(item => [item.group, item.item])).toEqual([[0, 0], [0, 1], [0, 2], [0, 3], [1, 0]]);
     for (const image of layout.images) {
       const source = groups[image.group].items[image.item];
@@ -25,20 +23,19 @@ describe('gallery export layout', () => {
       expect(image.x + image.width).toBeLessThanOrEqual(layout.width);
       expect(image.y + image.height).toBeLessThanOrEqual(layout.height);
     }
-    expect(layout.images[3].y).toBeGreaterThan(layout.images[0].y);
     expect(layout.images[4].y).toBeGreaterThan(layout.images[3].y);
   });
 
   test('includes optional title and footer and wraps long captions without clipping', () => {
-    const plain = galleryLayout(groups, '', '', narrow, measure);
+    const plain = galleryLayout(groups, '', '', measure);
     const long = 'Unbroken'.repeat(20);
-    const layout = galleryLayout([{ label: 'Group', items: [{ label: long, width: 100, height: 100 }] }], 'A title', 'A footer', narrow, measure);
+    const layout = galleryLayout([{ label: 'Group', items: [{ label: long, width: 100, height: 100 }] }], 'A title', 'A footer', measure);
     expect(plain.text.map(item => item.text)).not.toContain('A title');
     expect(layout.text[0].text).toBe('A title');
     expect(layout.text.at(-1)?.text).toBe('A footer');
     expect(layout.text.filter(item => item.text.includes('Unbroken')).length).toBeGreaterThan(1);
     for (const line of layout.text) {
-      expect(line.x + measure(line.text) * narrow.scale).toBeLessThanOrEqual(layout.width);
+      expect(line.x + measure(line.text) * 3).toBeLessThanOrEqual(layout.width);
       expect(line.y).toBeLessThan(layout.height);
     }
     expect(layout.images[0].y).toBeGreaterThan(layout.text[0].y);
@@ -48,41 +45,64 @@ describe('gallery export layout', () => {
   test('rejects excessive export height before allocation', () => {
     const many = Array.from({ length: 17 }, () => ({ label: 'Group', items: [{ label: 'Screen', width: 100, height: 1000 }] }));
     expect(EXPORT_MAX_HEIGHT).toBe(GALLERY_MAX_IMAGE_DIMENSION);
-    expect(EXPORT_MAX_PIXELS).toBe(GALLERY_MAX_IMAGE_PIXELS);
-    expect(() => galleryLayout(many, '', '', narrow, measure)).toThrow('too large');
+    expect(EXPORT_MAX_PIXELS).toBe(GALLERY_EXPORT_MAX_PIXELS);
+    expect(() => galleryLayout(many, '', '', measure)).toThrow('too large');
   });
 
-  test('transfers visible grid gaps and column wrapping at narrow and wide widths', () => {
-    const single = [groups[0]];
-    const narrowLayout = galleryLayout(single, '', '', narrow, measure);
-    const wideLayout = galleryLayout(single, '', '', wide, measure);
-    for (const [layout, geometry] of [[narrowLayout, narrow], [wideLayout, wide]] as const) {
-      expect(layout.images[0].width).toBe(geometry.cellWidth * geometry.scale);
-      expect(layout.images[1].x - layout.images[0].x - layout.images[0].width).toBe(geometry.columnGap * geometry.scale);
-      expect(layout.images[1].y).toBe(layout.images[0].y);
-      expect(layout.images).toHaveLength(4);
+  test('wraps 24 previews into three rows of eight and starts the next group separately', () => {
+    const items = Array.from({ length: 24 }, (_, i) => ({ label: `Item ${i}`, width: 100, height: 100 }));
+    const layout = galleryLayout([{ label: 'First', items }, { label: 'Next', items: [items[0]] }], '', '', measure);
+    expect(layout.width).toBe((8 * 120 + 7 * 16 + 32) * 3);
+    expect(layout.images.map(item => [item.group, item.item])).toEqual([
+      ...items.map((_, i) => [0, i]), [1, 0],
+    ]);
+    for (let i = 0; i < 24; i++) {
+      expect(layout.images[i].x).toBe((16 + (i % 8) * 136) * 3);
+      expect(layout.images[i].y).toBe(layout.images[Math.floor(i / 8) * 8].y);
     }
-    expect(narrowLayout.images[2].x).toBe(narrowLayout.images[0].x);
-    expect(narrowLayout.images[2].y).toBeGreaterThan(narrowLayout.images[0].y + narrowLayout.images[0].height);
-    expect(wideLayout.images[2].y).toBe(wideLayout.images[0].y);
-    expect(wideLayout.images[3].y).toBe(wideLayout.images[0].y);
+    expect(layout.images[8].y - layout.images[0].y - layout.images[0].height).toBe((16 + 18 + 7) * 3);
+    expect(layout.images[16].y - layout.images[8].y - layout.images[8].height).toBe((16 + 18 + 7) * 3);
+    expect(layout.images[24].x).toBe(layout.images[0].x);
+    expect(layout.images[24].y).toBeGreaterThan(layout.images[23].y + layout.images[23].height);
+  });
+
+  test('uses only as many columns as the widest group needs', () => {
+    const layout = galleryLayout([{ label: 'Three', items: groups[0].items.slice(0, 3) }, groups[1]], '', '', measure);
+    expect(layout.width).toBe((3 * 120 + 2 * 16 + 32) * 3);
+    expect(layout.images[0].width).toBe(120 * 3);
+    expect(layout.images[1].x - layout.images[0].x - layout.images[0].width).toBe(16 * 3);
   });
 
   test('keeps tall captures at full cell width without cropping or height cap', () => {
-    const layout = galleryLayout([{ label: 'Tall', items: [{ label: 'Preview', width: 100, height: 1000 }] }], '', '', narrow, measure);
-    expect(layout.images[0].width).toBe(narrow.cellWidth * narrow.scale);
-    expect(layout.images[0].height).toBe(narrow.cellWidth * narrow.scale * 10);
+    const layout = galleryLayout([{ label: 'Tall', items: [{ label: 'Preview', width: 100, height: 1000 }] }], '', '', measure);
+    expect(layout.images[0].width).toBe(120 * 3);
+    expect(layout.images[0].height).toBe(120 * 3 * 10);
     expect(layout.height).toBeGreaterThan(layout.images[0].y + layout.images[0].height);
+  });
+
+  test('exports a representative large gallery at 3× above the source pixel limit', () => {
+    const items = Array.from({ length: 24 }, () => ({ label: 'Screen', width: 100, height: 520 }));
+    const layout = galleryLayout([{ label: 'Group', items }], '', '', measure);
+    expect(layout.images[0].width).toBe(360);
+    expect(layout.width * layout.height).toBeGreaterThan(GALLERY_MAX_IMAGE_PIXELS);
+    expect(layout.width * layout.height).toBeLessThanOrEqual(GALLERY_EXPORT_MAX_PIXELS);
+    expect(layout.height).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
+  });
+
+  test('falls back to 2× when 3× exceeds the height limit', () => {
+    const items = Array.from({ length: 24 }, () => ({ label: 'Screen', width: 100, height: 780 }));
+    const layout = galleryLayout([{ label: 'Group', items }], '', '', measure);
+    expect(layout.images[0].width).toBe(240);
+    expect(layout.width * layout.height).toBeLessThanOrEqual(GALLERY_EXPORT_MAX_PIXELS);
+    expect(Math.ceil(layout.height * 1.5)).toBeGreaterThan(GALLERY_MAX_IMAGE_DIMENSION);
   });
 
   test('falls back to 1× when 2× exceeds the height limit', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({ label: `Group ${i}`, items: [{ label: 'Screen', width: 100, height: 300 }] }));
-    const atOne = galleryLayout(many, '', '', { ...narrow, scale: 1 }, measure);
-    expect(atOne.height).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
-    expect(atOne.height * 2).toBeGreaterThan(GALLERY_MAX_IMAGE_DIMENSION);
-    const fallback = galleryLayout(many, '', '', narrow, measure);
-    expect(fallback).toEqual(atOne);
+    const fallback = galleryLayout(many, '', '', measure);
+    expect(fallback.height).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
+    expect(fallback.height * 2).toBeGreaterThan(GALLERY_MAX_IMAGE_DIMENSION);
     expect(fallback.images).toHaveLength(12);
-    expect(fallback.images[0].width).toBe(narrow.cellWidth);
+    expect(fallback.images[0].width).toBe(120);
   });
 });

@@ -216,9 +216,10 @@ import { fileURLToPath } from "node:url";
 // shared/gallery.ts
 var GALLERY_MAX_PATH_CHARS = 2000;
 var GALLERY_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
-var GALLERY_MAX_BYTES = 64 * 1024 * 1024;
+var GALLERY_MAX_BYTES = 128 * 1024 * 1024;
 var GALLERY_MAX_IMAGE_DIMENSION = 8192;
 var GALLERY_MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
+var GALLERY_EXPORT_MAX_PIXELS = 32 * 1024 * 1024;
 var GALLERY_IMAGE_CHUNK_BYTES = 192 * 1024;
 var GALLERY_COPY_CHUNK_BYTES = 44 * 1024;
 var GALLERY_COPY_MAX_BYTES = 16 * 1024 * 1024;
@@ -788,6 +789,121 @@ class RunManager {
   }
 }
 
+// service/gallery-headers.ts
+var METADATA_LIMIT = 1024 * 1024;
+var MAX_CHUNKS = 4096;
+function invalid(kind) {
+  throw new ApiError(400, `Invalid ${kind}`);
+}
+function dimensions(width, height, kind) {
+  if (!width || !height)
+    invalid(kind);
+  if (width > GALLERY_MAX_IMAGE_DIMENSION || height > GALLERY_MAX_IMAGE_DIMENSION || width * height > GALLERY_MAX_IMAGE_PIXELS)
+    throw new ApiError(413, `${kind} dimensions exceed the gallery limit`);
+  return { width, height };
+}
+async function read(file, position, length, total, kind) {
+  if (position < 0 || length < 0 || position + length > total)
+    invalid(kind);
+  const bytes = Buffer.allocUnsafe(length);
+  let at = 0;
+  while (at < length) {
+    const result = await file.read(bytes, at, length - at, position + at);
+    if (!result.bytesRead)
+      invalid(kind);
+    at += result.bytesRead;
+  }
+  return bytes;
+}
+async function jpegHeader(file, total) {
+  const kind = "JPEG";
+  const signature = await read(file, 0, 2, total, kind);
+  if (signature[0] !== 255 || signature[1] !== 216)
+    invalid(kind);
+  let pos = 2;
+  let count = 0;
+  while (pos < total && pos < METADATA_LIMIT && count++ < MAX_CHUNKS) {
+    if ((await read(file, pos++, 1, total, kind))[0] !== 255)
+      invalid(kind);
+    let marker;
+    do {
+      if (pos >= METADATA_LIMIT || count++ >= MAX_CHUNKS)
+        invalid(kind);
+      marker = (await read(file, pos++, 1, total, kind))[0];
+    } while (marker === 255);
+    if (marker === 0 || marker === 216 || marker === 217 || marker === 218)
+      invalid(kind);
+    if (marker === 1 || marker >= 208 && marker <= 215)
+      invalid(kind);
+    const length = (await read(file, pos, 2, total, kind)).readUInt16BE(0);
+    if (length < 2 || pos + length > total || pos + length > METADATA_LIMIT)
+      invalid(kind);
+    if (marker === 192 || marker === 194) {
+      if (length < 11)
+        invalid(kind);
+      const bytes = await read(file, pos + 2, 6, total, kind);
+      if (bytes[0] !== 8)
+        invalid(kind);
+      const components = bytes[5];
+      if (!components || length !== 8 + 3 * components)
+        invalid(kind);
+      return dimensions(bytes.readUInt16BE(3), bytes.readUInt16BE(1), kind);
+    }
+    if (marker >= 192 && marker <= 207 && ![196, 200, 204].includes(marker))
+      invalid(kind);
+    pos += length;
+  }
+  return invalid(kind);
+}
+async function webpHeader(file, total) {
+  const kind = "WebP";
+  const header = await read(file, 0, 12, total, kind);
+  if (header.toString("latin1", 0, 4) !== "RIFF" || header.toString("latin1", 8, 12) !== "WEBP" || header.readUInt32LE(4) + 8 !== total)
+    invalid(kind);
+  let pos = 12, count = 0, canvas;
+  let frame;
+  while (pos < total && count++ < MAX_CHUNKS) {
+    const chunk = await read(file, pos, 8, total, kind);
+    const type = chunk.toString("latin1", 0, 4), length = chunk.readUInt32LE(4);
+    const start = pos + 8, end = start + length + (length & 1);
+    if (end > total)
+      invalid(kind);
+    if (type === "ANIM" || type === "ANMF")
+      invalid(kind);
+    if (type === "VP8X") {
+      if (pos !== 12 || length !== 10 || canvas)
+        invalid(kind);
+      const data = await read(file, start, 10, total, kind);
+      if ((data[0] & 195) !== 0 || data[1] || data[2] || data[3])
+        invalid(kind);
+      canvas = dimensions(1 + data.readUIntLE(4, 3), 1 + data.readUIntLE(7, 3), kind);
+    } else if (type === "VP8 " || type === "VP8L") {
+      if (frame)
+        invalid(kind);
+      if (type === "VP8 ") {
+        if (length < 10)
+          invalid(kind);
+        const data = await read(file, start, 10, total, kind);
+        if ((data[0] & 1) !== 0 || data[3] !== 157 || data[4] !== 1 || data[5] !== 42)
+          invalid(kind);
+        frame = dimensions(data.readUInt16LE(6) & 16383, data.readUInt16LE(8) & 16383, kind);
+      } else {
+        if (length < 5)
+          invalid(kind);
+        const data = await read(file, start, 5, total, kind);
+        if (data[0] !== 47 || (data[4] & 224) !== 0)
+          invalid(kind);
+        const bits = data.readUInt32LE(1);
+        frame = dimensions((bits & 16383) + 1, (bits >>> 14 & 16383) + 1, kind);
+      }
+    }
+    pos = end;
+  }
+  if (pos !== total || !frame || canvas && (canvas.width !== frame.width || canvas.height !== frame.height))
+    invalid(kind);
+  return frame;
+}
+
 // service/gallery.ts
 var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 var PNG_HEADER_BYTES = 33;
@@ -810,12 +926,12 @@ function validCrc(bytes, start, end) {
 function invalidPng() {
   throw new ApiError(400, "Invalid PNG");
 }
-function pngHeader(bytes) {
+function pngHeader(bytes, maxPixels = GALLERY_MAX_IMAGE_PIXELS) {
   if (bytes.length < PNG_HEADER_BYTES || !bytes.subarray(0, 8).equals(PNG_SIGNATURE) || bytes.readUInt32BE(8) !== 13 || bytes.toString("latin1", 12, 16) !== "IHDR" || !validCrc(bytes, 12, 29))
     invalidPng();
   const width = bytes.readUInt32BE(16);
   const height = bytes.readUInt32BE(20);
-  if (!width || !height || width > GALLERY_MAX_IMAGE_DIMENSION || height > GALLERY_MAX_IMAGE_DIMENSION || width * height > GALLERY_MAX_IMAGE_PIXELS)
+  if (!width || !height || width > GALLERY_MAX_IMAGE_DIMENSION || height > GALLERY_MAX_IMAGE_DIMENSION || width * height > maxPixels)
     throw new ApiError(413, "PNG dimensions exceed the gallery limit");
   const [depth, color, compression, filter, interlace] = bytes.subarray(24, 29);
   const depths = color === 0 ? [1, 2, 4, 8, 16] : color === 3 ? [1, 2, 4, 8] : color === 2 || color === 4 || color === 6 ? [8, 16] : [];
@@ -824,7 +940,7 @@ function pngHeader(bytes) {
   return { width, height, depth, color };
 }
 function validateCompletePng(bytes) {
-  const { depth, color } = pngHeader(bytes);
+  const { depth, color } = pngHeader(bytes, GALLERY_EXPORT_MAX_PIXELS);
   let palette = false;
   let imageDataBytes = 0;
   let idatEnded = false;
@@ -920,7 +1036,8 @@ class GalleryService {
       throw new ApiError(400, "Invalid offset");
     const offset = Number(offsetText);
     const rel = relative2(directory, path);
-    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute3(rel) || !rel.endsWith(".png")) {
+    const extension = /\.(png|jpe?g|webp)$/i.exec(rel)?.[1]?.toLowerCase();
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute3(rel) || !extension) {
       throw unavailableImage();
     }
     const parts = rel.split(sep);
@@ -942,17 +1059,16 @@ class GalleryService {
         const current = await lstat(candidate, { bigint: true });
         if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || current.dev !== stat.dev || current.ino !== stat.ino || !current.isFile() || await realpath(renderer) !== renderer || await realpath(candidate) !== candidate)
           throw unavailableImage();
-        if (stat.size < PNG_HEADER_BYTES)
+        if (stat.size < (extension === "png" ? PNG_HEADER_BYTES : 1))
           throw unavailableImage();
         if (stat.size > GALLERY_MAX_IMAGE_BYTES)
-          throw new ApiError(413, "PNG exceeds the gallery size limit");
+          throw new ApiError(413, `${extension === "png" ? "PNG" : "Image"} exceeds the gallery size limit`);
         const total = Number(stat.size);
         if (offset >= total)
           throw new ApiError(400, "Offset is outside the image");
         const size = Math.min(total - offset, GALLERY_IMAGE_CHUNK_BYTES);
-        const header = await readRange(file, PNG_HEADER_BYTES, 0);
-        const { width, height } = pngHeader(header);
-        const bytes = offset === 0 ? Buffer.concat([header, await readRange(file, size - PNG_HEADER_BYTES, PNG_HEADER_BYTES)], size) : await readRange(file, size, offset);
+        const { width, height } = extension === "png" ? pngHeader(await readRange(file, PNG_HEADER_BYTES, 0)) : extension === "webp" ? await webpHeader(file, total) : await jpegHeader(file, total);
+        const bytes = await readRange(file, size, offset);
         const after = await file.stat({ bigint: true });
         if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs)
           throw unavailableImage();
@@ -961,7 +1077,7 @@ class GalleryService {
           offset,
           next: offset + size < total ? offset + size : null,
           total,
-          mime: "image/png",
+          mime: extension === "png" ? "image/png" : extension === "webp" ? "image/webp" : "image/jpeg",
           width,
           height
         };
@@ -1391,11 +1507,11 @@ var gallery = new GalleryService(nativeImageActions, (event) => {
 var server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? "", gallery);
 server.listen(port, "127.0.0.1");
 host.setInstructions(null, [
-  "When the user asks to show rendered Compose previews, prefer one ComposePreview component in an openui-lang block (with root = Stack([...])) when the component is available and the PNGs are in the current workspace under build/compose-previews/renders.",
-  'ComposePreview(groups, title, footer): groups is a JSON-encoded string containing an array of { "label": "Screen name", "items": [{ "path": "/absolute/pngPath", "label": "Variant name" }] }. Use the actual paths returned by the renderer. Keep related captures in the same group.',
+  "When the user asks to show rendered Compose previews, prefer one ComposePreview component in an openui-lang block (with root = Stack([...])) when the component is available and the images are in the current workspace under build/compose-previews/renders. The block accepts PNG, JPEG (.jpg or .jpeg), and static WebP.",
+  'ComposePreview(groups, title, footer): groups is a JSON-encoded string containing an array of { "label": "Screen name", "items": [{ "path": "/absolute/imagePath", "label": "Variant name" }] }. Use the actual paths to the files being displayed. Prefer the original paths returned by the renderer; do not convert images unless asked. Keep related captures in the same group.',
   "The title and footer are optional. Leave the footer empty unless a short caption would be useful to someone seeing only the exported PNG. Use the user’s wording if given, and omit generic headings or repeated information.",
   "Keep commands, exit codes, errors, and technical explanations out of the title and footer. Report the render exit status accurately in normal reply text outside the block, even if some PNGs are available. If the locale distinguishes captures, put it in the relevant image label.",
-  "If the component or its PNG locations are unsupported, show the available captures in Markdown: ![Preview name](actual pngPath). Do not copy images unnecessarily."
+  "If the component, file format, or image location is unsupported, show the available captures in Markdown: ![Preview name](actual imagePath). Do not copy images unnecessarily."
 ].join(`
 `)).catch((error) => {
   console.error("Could not register Compose Preview agent instructions:", error);

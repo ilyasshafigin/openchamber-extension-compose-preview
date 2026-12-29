@@ -79,30 +79,35 @@ click. Drag-and-drop and automatic attachment to agent messages are not provided
 
 The extension also requests permission to provide instructions to agents in all
 sessions. When asked to show rendered Compose previews, the agent is instructed
-to prefer one `ComposePreview` block when the component is available and the PNGs
+to prefer one `ComposePreview` block when the component is available and the images
 are in the current workspace under a module's
 `build/compose-previews/renders` directory.
-The block displays the existing PNGs in labeled groups; the agent may add a title
-or footer when useful. Clicking an image enlarges it inside the block; clicking
-the enlarged image again returns to the gallery. The viewer fits the image and
-controls up to OpenChamber's chat block height limit; taller images scroll inside
-the viewer. A gallery supports up to 12 groups and 24 images.
+The block displays existing PNG, JPEG (`.jpg` or `.jpeg`), and static WebP files
+in labeled groups; the agent may add a title or footer when useful. Images are
+not converted automatically for display. Clicking an image enlarges it inside
+the block; clicking the enlarged image again returns to the gallery. The viewer
+fits the image and controls up to OpenChamber's chat block height limit; taller
+images scroll inside the viewer. A gallery supports up to 12 groups and 24 images.
 In the enlarged viewer, **Previous**/**Next** buttons or the left/right arrow keys
-navigate among loaded previews. The viewer's **Copy image** copies only the current
-PNG to the supported macOS service host's clipboard; the gallery header's
-**Copy image** copies the entire gallery.
+navigate among loaded previews. Tall images scroll behind the viewer controls.
+The viewer's **Copy image** copies only the current
+image as a PNG to the supported macOS service host's clipboard; the gallery
+gallery's **Copy image** copies the entire gallery. The gallery export buttons
+float at the top right of the chat block while titles and previews scroll.
 
-If the block or PNG locations are unsupported, the agent is instructed to show
-available captures in Markdown using their actual paths. The block does not run
-or rerun rendering, and the agent is instructed to report the render command's
-exit status accurately even when some PNGs are available. The gallery header's
+If the block, file format, or image location is unsupported, the agent is
+instructed to show available captures in Markdown using their actual paths.
+The block does not run or rerun rendering, and the agent is instructed to report the render command's
+exit status accurately even when some PNGs are available. The gallery's
 **Copy image** action, when available on a desktop macOS service host, copies a
 generated image of the entire gallery—including its groups, labels, and optional
 text—to that host's clipboard. **Save As…**, when available, opens a native save
 dialog on the Mac running OpenChamber and saves the entire gallery as one PNG
-there; it does not save to the remote client's machine. Canceling the dialog makes
-no changes. On a remote connection, both copy actions use the host clipboard, not
-the client's.
+there; it does not save to the remote client's machine. Both actions arrange up
+to eight previews per row within each group, independent of the chat gallery's
+width. The gallery exports at 3×, falling back to 2× or 1× if the layout exceeds
+the output dimensions or pixel limit. Canceling the dialog makes no changes.
+On a remote connection, both copy actions use the host clipboard, not the client's.
 
 This agent display is separate from the panel, and captures are not automatically
 attached to agent messages; the agent must be asked to display them.
@@ -132,8 +137,11 @@ not turn a failed command into a successful run.
   the project's configured dependency repositories.
 - Runtime state and exact-ID filter files are stored outside the extension
   package in the host-provided service data directory.
-- The gallery accepts PNG files up to 16 MiB each and 64 MiB in total. Unsupported
-  or unavailable captures remain visible with an error.
+- A `ComposePreview` chat block accepts image files up to 16 MiB each, with a
+  total of up to 128 MiB and 80 million pixels per block. Unsupported or
+  unavailable captures remain visible with an error.
+- The exported gallery PNG is limited to 8192 pixels per side,
+  33,554,432 pixels in total, and 16 MiB of encoded data.
 - Cancellation stops only the extension's own command. Shared Gradle daemons are
   not terminated, and already-started Gradle work may finish. Filter files are
   retained so that work cannot lose its exact-ID restriction.

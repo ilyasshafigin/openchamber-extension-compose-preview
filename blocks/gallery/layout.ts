@@ -1,24 +1,19 @@
-import { GALLERY_MAX_IMAGE_DIMENSION, GALLERY_MAX_IMAGE_PIXELS } from '../../shared/gallery';
+import { GALLERY_EXPORT_MAX_PIXELS, GALLERY_MAX_IMAGE_DIMENSION } from '../../shared/gallery';
 
 export type LayoutItem = { width: number; height: number; label: string };
 export type LayoutGroup = { label: string; items: LayoutItem[] };
 export type TextBlock = { text: string; x: number; y: number; font: string; color: 'foreground' | 'muted' };
 export type ImageBlock = { group: number; item: number; x: number; y: number; width: number; height: number };
 export type GalleryLayout = { width: number; height: number; text: TextBlock[]; images: ImageBlock[] };
-export type GridGeometry = { gridWidth: number; cellWidth: number; columnGap: number; rowGap: number; padding: number; scale: number };
-
 export const EXPORT_MAX_HEIGHT = GALLERY_MAX_IMAGE_DIMENSION;
-export const EXPORT_MAX_PIXELS = GALLERY_MAX_IMAGE_PIXELS;
+export const EXPORT_MAX_PIXELS = GALLERY_EXPORT_MAX_PIXELS;
 
-/** Layout uses the visible grid's CSS geometry, at a uniform raster scale. */
-export function galleryLayout(groups: LayoutGroup[], title: string, footer: string, geometry: GridGeometry, measure: (text: string, font: string) => number): GalleryLayout {
-  const { gridWidth, cellWidth, columnGap, rowGap, padding, scale } = geometry;
-  if (![gridWidth, cellWidth, columnGap, rowGap, padding, scale].every(Number.isFinite) ||
-      gridWidth <= 0 || cellWidth <= 0 || cellWidth > gridWidth + 1 || columnGap < 0 || rowGap < 0 || padding < 0 || scale <= 0) {
-    throw new Error('The gallery layout could not be measured.');
-  }
-  const columns = Math.max(1, Math.floor((gridWidth + columnGap + 0.5) / (cellWidth + columnGap)));
-  const logicalWidth = Math.max(gridWidth, columns * cellWidth + (columns - 1) * columnGap) + padding * 2;
+/** Export layout is independent of the visible grid's dimensions. */
+export function galleryLayout(groups: LayoutGroup[], title: string, footer: string, measure: (text: string, font: string) => number): GalleryLayout {
+  const maxColumns = 8, cellWidth = 120, columnGap = 16, rowGap = 16, padding = 16;
+  const columns = Math.min(maxColumns, Math.max(1, ...groups.map(group => group.items.length)));
+  const gridWidth = columns * cellWidth + (columns - 1) * columnGap;
+  const logicalWidth = gridWidth + padding * 2;
   const text: TextBlock[] = [], images: ImageBlock[] = [];
   let y = padding;
   const addText = (value: string, x: number, start: number, width: number, font: string, lineHeight: number, color: TextBlock['color']) => {
@@ -60,7 +55,7 @@ export function galleryLayout(groups: LayoutGroup[], title: string, footer: stri
   const dimensions = (factor: number) => ({ width: Math.ceil(logicalWidth * factor), height: Math.ceil(logicalHeight * factor) });
   const fits = ({ width, height }: { width: number; height: number }) =>
     width <= GALLERY_MAX_IMAGE_DIMENSION && height <= EXPORT_MAX_HEIGHT && width * height <= EXPORT_MAX_PIXELS;
-  const rasterScale = fits(dimensions(scale)) ? scale : 1;
+  const rasterScale = [3, 2, 1].find(scale => fits(dimensions(scale))) ?? 1;
   const { width, height } = dimensions(rasterScale);
   if (!fits({ width, height })) throw new Error('The gallery is too large to copy as one image.');
   return {

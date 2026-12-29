@@ -169,18 +169,11 @@ function createView() {
   if (!input) return;
   const gallery = node('div', 'gallery'), scroll = node('div', 'scroll');
   gallery.style.setProperty('--gallery-max-height', `${GUEST_BLOCK_HEIGHT_MAX}px`);
-  if (input.title) {
-    const heading = node('div', 'heading');
-    heading.append(node('h1', 'gallery-title', input.title), node('div', 'copy-slot'));
-    scroll.append(heading);
-  }
-  states = input.groups.map((group, index) => {
+  const actionsSlot = node('div', 'copy-slot');
+  if (input.title) scroll.append(node('h1', 'gallery-title', input.title));
+  states = input.groups.map(group => {
     const section = node('section', 'group'), grid = node('div', 'grid');
-    if (!input!.title && index === 0) {
-      const heading = node('div', 'heading');
-      heading.append(node('h2', undefined, group.label), node('div', 'copy-slot'));
-      section.append(heading);
-    } else section.append(node('h2', undefined, group.label));
+    section.append(node('h2', undefined, group.label));
     section.append(grid); scroll.append(section);
     return group.items.map(item => {
       const wrapper = node('div', 'item'), slot = node('div', 'image-error', 'Loading image…');
@@ -199,14 +192,15 @@ function createView() {
   const stage = node('div', 'viewer-image'), zoomOut = node('button', 'zoom-out');
   zoomOut.type = 'button';
   zoomOut.addEventListener('click', closeZoom);
-  stage.append(zoomOut);
   caption.setAttribute('aria-live', 'polite');
   const actions = node('div', 'viewer-actions'), previous = node('button', 'viewer-control previous', 'Previous'), next = node('button', 'viewer-control next', 'Next');
   previous.type = next.type = 'button';
   previous.addEventListener('click', () => moveViewer(-1)); next.addEventListener('click', () => moveViewer(1));
   const feedback = node('div', 'viewer-status'); feedback.setAttribute('role', 'status');
   actions.append(previous, next, node('div', 'viewer-copy-slot'));
-  head.append(caption, close); viewer.append(head, stage, actions, feedback); overlay.append(viewer);
+  const bottom = node('div', 'viewer-bottom');
+  head.append(caption, close); bottom.append(actions, feedback);
+  stage.append(head, zoomOut, bottom); viewer.append(stage); overlay.append(viewer);
   overlay.addEventListener('click', event => { if (event.target === overlay) closeZoom(); });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeZoom(); }
@@ -220,7 +214,7 @@ function createView() {
       }
     }
   });
-  gallery.append(scroll, status, overlay); app.append(gallery);
+  gallery.append(actionsSlot, scroll, status, overlay); app.append(gallery);
   mountActions();
 }
 async function loadImage(version: number, groupIndex: number, itemIndex: number, workspace: string) {
@@ -228,22 +222,23 @@ async function loadImage(version: number, groupIndex: number, itemIndex: number,
   let reservedBytes = 0, reservedPixels = 0;
   try {
     let offset = 0, total = 0, width = 0, height = 0;
+    let mime: GalleryImageChunk['mime'] | undefined;
     const chunks: ArrayBuffer[] = [];
     for (;;) {
       const part = await request<GalleryImageChunk>('GET', GALLERY_IMAGE_PATH, undefined, { directory: workspace, path: item.path, offset: String(offset) });
       if (!current(version)) return;
-      if (!part || part.mime !== 'image/png' || part.offset !== offset ||
+      if (!part || !['image/png', 'image/jpeg', 'image/webp'].includes(part.mime) || part.offset !== offset ||
           !Number.isSafeInteger(part.total) || part.total <= 0 || part.total > GALLERY_MAX_IMAGE_BYTES ||
           !Number.isSafeInteger(part.width) || !Number.isSafeInteger(part.height) ||
           part.width <= 0 || part.height <= 0 || part.width > GALLERY_MAX_IMAGE_DIMENSION || part.height > GALLERY_MAX_IMAGE_DIMENSION ||
           part.width * part.height > GALLERY_MAX_IMAGE_PIXELS ||
           typeof part.data !== 'string' || part.data.length > Math.ceil(GALLERY_IMAGE_CHUNK_BYTES / 3) * 4) throw new Error('Invalid image response.');
       if (!offset) {
-        total = part.total; width = part.width; height = part.height;
+        total = part.total; width = part.width; height = part.height; mime = part.mime;
         reservedBytes = total; reservedPixels = width * height;
         if (bytes + reservedBytes > GALLERY_MAX_BYTES || pixels + reservedPixels > GALLERY_MAX_PIXELS) { reservedBytes = 0; reservedPixels = 0; throw new Error('Gallery image limits exceeded.'); }
         bytes += reservedBytes; pixels += reservedPixels;
-      } else if (part.total !== total || part.width !== width || part.height !== height) throw new Error('Image metadata changed while loading.');
+      } else if (part.total !== total || part.width !== width || part.height !== height || part.mime !== mime) throw new Error('Image metadata changed while loading.');
       const binary = atob(part.data);
       if (!binary.length || binary.length > GALLERY_IMAGE_CHUNK_BYTES || offset + binary.length > total) throw new Error('Invalid image chunk.');
       const data = new Uint8Array(binary.length);
@@ -252,13 +247,14 @@ async function loadImage(version: number, groupIndex: number, itemIndex: number,
       if (part.next === null) { if (offset !== total) throw new Error('Image was not received in full.'); break; }
       if (part.next !== offset || offset >= total) throw new Error('Invalid image chunk sequence.');
     }
-    state.blob = new Blob(chunks, { type: 'image/png' });
+    state.blob = new Blob(chunks, { type: mime });
     state.url = URL.createObjectURL(state.blob);
     const image = new Image(); image.src = state.url;
     await image.decode();
     if (!current(version)) return;
-    if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Image dimensions do not match.');
-    state.image = image; state.width = width; state.height = height;
+    if (!(image.naturalWidth === width && image.naturalHeight === height) &&
+        !(mime !== 'image/png' && image.naturalWidth === height && image.naturalHeight === width)) throw new Error('Image dimensions do not match.');
+    state.image = image; state.width = image.naturalWidth; state.height = image.naturalHeight;
     state.slot.className = ''; imageReady(state);
   } catch (error) {
     if (!current(version)) return;
@@ -285,13 +281,23 @@ function base64(data: Uint8Array) {
 }
 async function copyViewerImage() {
   if (busy || !capable || mobile || !viewerItem?.blob || !overlay || overlay.hidden) return;
-  const blob = viewerItem.blob, version = generation, session = viewerSession;
+  let blob = viewerItem.blob;
+  const image = viewerItem.image, version = generation, session = viewerSession;
   const feedback = overlay.querySelector<HTMLElement>('.viewer-status');
   const focused = document.activeElement;
   busy = true; activeAction = 'viewer'; updateCopy();
   if (focused instanceof HTMLButtonElement && focused.disabled && overlay.contains(focused)) overlay.querySelector<HTMLButtonElement>('.close')?.focus();
   if (feedback) feedback.textContent = 'Copying image…';
   try {
+    if (blob.type !== 'image/png') {
+      if (!image) throw new Error('Image is unavailable.');
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas is unavailable.');
+      context.drawImage(image, 0, 0);
+      blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error('Could not create PNG.')), 'image/png'));
+    }
     if (!blob.size || blob.size > GALLERY_COPY_MAX_BYTES) throw new Error('The image is too large.');
     const data = new Uint8Array(await blob.arrayBuffer());
     if (!current(version)) return;
@@ -319,19 +325,10 @@ async function exportImage(action: 'copy' | 'save') {
   try {
     const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
     if (!context) throw new Error('Canvas is unavailable.');
-    const gallery = app.querySelector<HTMLElement>('.gallery'), grid = app.querySelector<HTMLElement>('.grid');
-    const cell = grid?.querySelector<HTMLElement>('.item');
-    if (!gallery || !grid || !cell) throw new Error('The gallery layout could not be measured.');
-    const gridStyle = getComputedStyle(grid), galleryStyle = getComputedStyle(gallery);
-    const geometry = {
-      gridWidth: grid.getBoundingClientRect().width, cellWidth: cell.getBoundingClientRect().width,
-      columnGap: parseFloat(gridStyle.columnGap), rowGap: parseFloat(gridStyle.rowGap),
-      padding: parseFloat(galleryStyle.paddingLeft), scale: 2,
-    };
     updateCopy(); setStatus('Preparing image…');
     const layout = galleryLayout(captured.groups.map((group, g) => ({
       label: group.label, items: group.items.map((item, i) => ({ label: item.label, width: states[g][i].width!, height: states[g][i].height! })),
-    })), captured.title, captured.footer, geometry, (text, font) => { context.font = font; return context.measureText(text).width; });
+    })), captured.title, captured.footer, (text, font) => { context.font = font; return context.measureText(text).width; });
     canvas.width = layout.width; canvas.height = layout.height;
     const styles = getComputedStyle(document.documentElement);
     const color = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;

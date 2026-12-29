@@ -3,10 +3,11 @@ export const GALLERY_MAX_GROUPS = 12;
 export const GALLERY_MAX_PATH_CHARS = 2000;
 export const GALLERY_MAX_LABEL_CHARS = 100;
 export const GALLERY_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
-export const GALLERY_MAX_BYTES = 64 * 1024 * 1024;
+export const GALLERY_MAX_BYTES = 128 * 1024 * 1024;
 export const GALLERY_MAX_IMAGE_DIMENSION = 8192;
 export const GALLERY_MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
-export const GALLERY_MAX_PIXELS = 40_000_000;
+export const GALLERY_EXPORT_MAX_PIXELS = 32 * 1024 * 1024;
+export const GALLERY_MAX_PIXELS = 80_000_000;
 export const GALLERY_IMAGE_CHUNK_BYTES = 192 * 1024;
 export const GALLERY_COPY_CHUNK_BYTES = 44 * 1024;
 export const GALLERY_COPY_MAX_BYTES = 16 * 1024 * 1024;
@@ -29,7 +30,7 @@ export interface GalleryImageChunk {
   total: number;
   width: number;
   height: number;
-  mime: 'image/png';
+  mime: 'image/png' | 'image/jpeg' | 'image/webp';
 }
 export interface GalleryCopyChunk { id: string; offset: number; total: number; data: string }
 export interface GalleryCopyResult { next: number | null }
@@ -65,7 +66,7 @@ export function parseGalleryBlock(args: Record<string, string>): GalleryInput {
       items: group.items.map((item: unknown): GalleryItem => {
         if (!item || typeof item !== 'object' || !('path' in item) || !('label' in item) ||
             typeof item.path !== 'string' || !item.path || item.path.length > GALLERY_MAX_PATH_CHARS ||
-            /[\u0000-\u001f\u007f]/u.test(item.path)) throw new Error('Each image needs a valid local PNG path.');
+            /[\u0000-\u001f\u007f]/u.test(item.path)) throw new Error('Each image needs a valid local image path.');
         return { path: item.path, label: caption(item.label, GALLERY_MAX_LABEL_CHARS, true) };
       }),
     };

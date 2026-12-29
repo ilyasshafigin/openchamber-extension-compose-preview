@@ -58,7 +58,7 @@ const render = (dir: string, ...parts: string[]) => join(dir, 'build', 'compose-
 const imageUrl = (directory: string, path: string, offset?: number) =>
   `${GALLERY_IMAGE_PATH}?${new URLSearchParams({ directory, path, ...(offset !== undefined ? { offset: String(offset) } : {}) })}`;
 
-async function put(path: string, bytes = png()) {
+async function put(path: string, bytes: Buffer = png()) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, bytes);
 }
@@ -142,6 +142,104 @@ test('root and module renderer PNGs return bounded chunks and dimensions on ever
   });
 });
 
+// Minimal metadata fixtures: the service validates headers, not compressed pixels.
+function jpeg(width = 7, height = 5, marker = 0xc0) {
+  return Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 4, 1, 2, 0xff, marker, 0, 11, 8,
+    height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0]);
+}
+function webpChunk(type: string, data: Buffer) {
+  const header = Buffer.alloc(8);
+  header.write(type, 0, 'ascii'); header.writeUInt32LE(data.length, 4);
+  return Buffer.concat([header, data, ...(data.length & 1 ? [Buffer.alloc(1)] : [])]);
+}
+function webp(...chunks: Buffer[]) {
+  const header = Buffer.alloc(12);
+  header.write('RIFF'); header.writeUInt32LE(4 + chunks.reduce((sum, value) => sum + value.length, 0), 4);
+  header.write('WEBP', 8);
+  return Buffer.concat([header, ...chunks]);
+}
+const vp8 = () => webpChunk('VP8 ', Buffer.from([0, 0, 0, 0x9d, 1, 0x2a, 7, 0, 5, 0]));
+const vp8l = () => webpChunk('VP8L', Buffer.from([0x2f, 6, 0, 1, 0]));
+const vp8x = (flags = 0, width = 7, height = 5) => {
+  const data = Buffer.alloc(10); data[0] = flags;
+  data.writeUIntLE(width - 1, 4, 3); data.writeUIntLE(height - 1, 7, 3);
+  return webpChunk('VP8X', data);
+};
+
+test('gallery accepts real baseline JPEG and static WebP encoder output', async () => {
+  // Generated from a 2x1 red/green PPM with sips and cwebp, respectively.
+  const jpegBytes = Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAAqADAAQAAAABAAAAAQAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAAQACAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A7PwZ/wAifoX/AF4Wv/opa6Wua8Gf8ifoX/Xha/8Aopa6Wv4DPqD/2Q==', 'base64');
+  const webpBytes = Buffer.from('UklGRjoAAABXRUJQVlA4IC4AAACwAQCdASoCAAEAAgA0JaACdAEO/gLsAM4+b/zhItX/zYH/t5/4I96RV6u8gAAA', 'base64');
+  await fixture(async ({ workspace, get }) => {
+    for (const [name, data, mime] of [['real.jpg', jpegBytes, 'image/jpeg'], ['real.webp', webpBytes, 'image/webp']] as const) {
+      const path = render(workspace, name); await put(path, data);
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ mime, width: 2, height: 1, data: data.toString('base64') });
+    }
+  });
+});
+
+test('gallery rejects high-bit WebP identifiers and excessive JPEG marker fill', async () => {
+  await fixture(async ({ workspace, get }) => {
+    for (const index of [0, 8, 12]) {
+      const data = webp(vp8()); data[index] = data[index]! | 0x80;
+      const path = render(workspace, `corrupt-${index}.webp`); await put(path, data);
+      expect((await get(path)).status).toBe(400);
+    }
+    const path = render(workspace, 'fill.jpg');
+    await put(path, Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(3, 0xff), jpeg().subarray(3)]));
+    expect((await get(path)).status).toBe(200);
+    await put(path, Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(4097, 0xff), jpeg().subarray(3)]));
+    expect((await get(path)).status).toBe(400);
+  });
+});
+
+test('JPEG and static WebP metadata and chunk transport match their suffixes', async () => {
+  await fixture(async ({ workspace, get }) => {
+    const fixtures = [
+      ['baseline.JPG', jpeg(), 'image/jpeg'], ['progressive.jpeg', jpeg(7, 5, 0xc2), 'image/jpeg'],
+      ['lossy.webp', webp(vp8()), 'image/webp'], ['lossless.WEBP', webp(vp8l()), 'image/webp'],
+      ['extended.webp', webp(vp8x(), vp8()), 'image/webp'],
+    ] as const;
+    for (const [name, data, mime] of fixtures) {
+      const path = render(workspace, name); await put(path, data);
+      const first = await get(path);
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ mime, width: 7, height: 5, total: data.length, offset: 0 });
+      const later = await get(path, 3);
+      expect(await later.json()).toMatchObject({ mime, width: 7, height: 5, offset: 3, data: data.subarray(3).toString('base64') });
+    }
+    const data = Buffer.concat([jpeg(), Buffer.alloc(GALLERY_IMAGE_CHUNK_BYTES)]);
+    const path = render(workspace, 'chunked.jpg'); await put(path, data);
+    const first = await (await get(path)).json() as GalleryImageChunk;
+    const second = await (await get(path, first.next!)).json() as GalleryImageChunk;
+    expect(first.next).toBe(GALLERY_IMAGE_CHUNK_BYTES);
+    expect(Buffer.concat([Buffer.from(first.data, 'base64'), Buffer.from(second.data, 'base64')])).toEqual(data);
+  });
+});
+
+test('JPEG and WebP reject mismatches, malformed metadata, animation and excessive dimensions', async () => {
+  await fixture(async ({ workspace, get }) => {
+    const cases: Array<[string, Buffer, number]> = [
+      ['wrong.jpg', png(), 400], ['wrong.webp', jpeg(), 400], ['wrong.png', webp(vp8x(), vp8()), 400],
+      ['bad.jpg', jpeg().subarray(0, 14), 400], ['large.jpeg', jpeg(8193), 413],
+      ['bad.webp', webp(vp8()).subarray(0, 20), 400], ['animated.webp', webp(vp8x(2), vp8()), 400],
+      ['animchunk.webp', webp(vp8x(), webpChunk('ANIM', Buffer.alloc(6)), vp8()), 400],
+      ['canvas.webp', webp(vp8x(0, 8), vp8()), 400],
+      ['large.webp', webp(vp8x(0, 8193, 5), vp8()), 413],
+      ['unsupported.gif', png(), 404],
+    ];
+    for (const [name, data, status] of cases) {
+      const path = render(workspace, name); await put(path, data);
+      expect((await get(path)).status).toBe(status);
+    }
+    const oversized = render(workspace, 'large.jpg'); await put(oversized, jpeg());
+    await truncate(oversized, GALLERY_MAX_IMAGE_BYTES + 1);
+    expect((await get(oversized)).status).toBe(413);
+  });
+});
+
 test('gallery rejects traversal, neighboring workspaces, wrong renderer locations and symlinks', async () => {
   await fixture(async ({ root, workspace, get }) => {
     const neighbor = render(join(root, 'sample-other'), 'neighbor.png');
@@ -199,6 +297,25 @@ test('gallery rejects non-regular, malformed, oversized and over-dimensioned ima
       expect((await get(large)).status).toBe(413);
     }
   });
+});
+
+test('composite uploads allow a larger PNG area than source images, but enforce the export limit', async () => {
+  const composite = png({ width: 3312, height: 6938 });
+  const tooLarge = png({ width: 8192, height: 4097 });
+  const seen = deferred<GallerySaveEvent>();
+  let copies = 0, saves = 0;
+  await fixture(async ({ workspace, get, post, save }) => {
+    const path = render(workspace, 'large-source.png');
+    await put(path, composite);
+    expect((await get(path)).status).toBe(413);
+    expect((await post(upload(composite)[0])).status).toBe(200);
+    expect((await save(upload(composite)[0])).status).toBe(200);
+    expect((await seen.promise).result).toBe('saved');
+    expect((await post(upload(tooLarge)[0])).status).toBe(413);
+    expect((await save(upload(tooLarge)[0])).status).toBe(413);
+    expect(copies).toBe(1);
+    expect(saves).toBe(1);
+  }, nativeSave(async () => { saves++; return 'saved'; }, async () => { copies++; }), seen.resolve);
 });
 
 test('clipboard capability precedes body handling and gallery request bodies have a byte cap', async () => {
