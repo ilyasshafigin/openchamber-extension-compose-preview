@@ -1,6 +1,6 @@
 {
   "name": "compose-preview",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Render Compose previews from a Kotlin file in the current OpenChamber workspace",
   "license": "MIT",
   "repository": {
@@ -41,7 +41,7 @@
         ] }
       ],
       "actions": [{ "id": "render-preview", "label": "Render previews", "where": "file", "mode": "open" }],
-      "blocks": [{ "name": "ComposePreview", "description": "Shows grouped local PNG, JPEG, and static WebP images. Pass groups as JSON; title and footer are optional.", "args": ["groups", "title", "footer"], "entry": "blocks/gallery/index.html", "height": 240 }],
+      "blocks": [{ "name": "ComposePreview", "description": "Shows groups of local PNG, JPEG, or static WebP images. Items can have a path or screen variants. Pass a JSON array.", "args": ["groups", "title", "footer"], "entry": "blocks/gallery/index.html", "height": 240 }],
       "service": { "entry": "service/main.js", "runtime": "host", "keepRunning": true, "permissions": { "exec": ["compose-render", "compose-preview", "osascript", "open", "rg"] } },
       "instructions": true,
       "attach": false

@@ -6,12 +6,16 @@ import {
   mountBanner,
   mountButton,
   mountEmpty,
+  mountList,
   mountProgress,
   mountSearchField,
+  mountSelect,
   mountSpinner,
 } from '@openchamber/sdk/ui';
 import { RUN_EVENT, type FileSearchResult, type FileSearchScope, type PreviewFile, type ImageCapabilities, type RunEvent, type RunSnapshot } from '../shared/protocol';
 import { DEFAULT_SETTINGS, normalizeSettings, readSettings, type Settings } from '../shared/settings';
+import { mountPreviewGallery } from '../blocks/gallery/view';
+import { galleryPanelTicket, takePanelGallery } from '../shared/gallery-panel';
 
 type Target = PreviewFile & { directory: string };
 type ImageState = { url?: string; error?: string; loading?: boolean; bytes?: number };
@@ -351,36 +355,73 @@ input.setAttribute('aria-describedby', 'picker-hint');
 input.setAttribute('role', 'combobox');
 input.setAttribute('aria-autocomplete', 'list');
 input.setAttribute('aria-expanded', 'false');
-input.setAttribute('aria-controls', 'file-results');
-const confirmPath = document.createElement('button');
-confirmPath.type = 'button';
-confirmPath.className = 'picker-confirm';
-confirmPath.textContent = 'Open path';
-pickerRow.append(searchWrap, confirmPath);
+const confirmSlot = node('div', 'picker-confirm');
+const confirmPath = mountButton(confirmSlot, { label: 'Open path', variant: 'outline', disabled: true, onClick: () => confirmInput() });
+pickerRow.append(searchWrap, confirmSlot);
 const scopeRow = node('div', 'scope-row');
-const scopeLabel = document.createElement('label');
-scopeLabel.htmlFor = 'search-scope';
-scopeLabel.textContent = 'Search in';
-const scopeSelect = document.createElement('select');
-scopeSelect.id = 'search-scope';
-for (const [value, label] of [['project', 'Project'], ['all', 'All files']] as const) {
-  const option = document.createElement('option');
-  option.value = value;
-  option.textContent = label;
-  scopeSelect.append(option);
-}
-scopeRow.append(scopeLabel, scopeSelect);
+const scopeSelect = mountSelect(scopeRow, {
+  label: 'Search in', value: scope, disabled: true,
+  options: [{ id: 'project', label: 'Project' }, { id: 'all', label: 'All files' }],
+  onChange: (value) => {
+    scope = value === 'all' ? 'all' : 'project';
+    scopeSelect.update({ value: scope });
+    scheduleSearch();
+  },
+});
 const pickerHint = node('p', 'picker-hint', 'Search by name or path, or paste a path and press Enter.');
 pickerHint.id = 'picker-hint';
 const pickerStatus = node('div', 'picker-status');
 pickerStatus.setAttribute('role', 'status');
 const resultList = node('div', 'picker-results');
-resultList.id = 'file-results';
-resultList.setAttribute('role', 'listbox');
+let resultsHandle: ReturnType<typeof mountList> | null = null;
 picker.append(pickerLabel, pickerRow, scopeRow, pickerHint, pickerStatus, resultList);
 const content = node('div', 'stack');
 layout.append(picker, content);
-app.append(layout);
+const galleryPane = node('div', 'panel-gallery');
+const galleryHeader = node('div', 'panel-gallery-header');
+const galleryStatus = node('div', 'panel-gallery-status');
+galleryStatus.setAttribute('role', 'status');
+const galleryRoot = node('div', 'panel-gallery-content');
+const galleryView = mountPreviewGallery(galleryRoot, host, { surface: 'panel' });
+let galleryVersion = 0;
+const backButton = mountButton(galleryHeader, {
+  label: 'Back to rendering', variant: 'outline',
+  onClick: () => { backToRendering(); input.focus({ preventScroll: true }); },
+});
+galleryPane.append(galleryHeader, galleryStatus, galleryRoot);
+galleryPane.hidden = true;
+app.append(layout, galleryPane);
+
+function backToRendering() {
+  galleryVersion++;
+  galleryView.clear();
+  galleryStatus.textContent = '';
+  galleryPane.hidden = true;
+  layout.hidden = false;
+}
+
+function openGallery(ticket: string) {
+  const version = ++galleryVersion;
+  const project = directory;
+  invalidatePicker();
+  galleryView.clear();
+  layout.hidden = true;
+  galleryPane.hidden = false;
+  galleryStatus.textContent = 'Loading gallery…';
+  if (!project) {
+    galleryStatus.textContent = 'Open a project to display this gallery.';
+    return;
+  }
+  void takePanelGallery(host, ticket, project).then((result) => {
+    if (disposed || version !== galleryVersion || directory !== project) return;
+    if (result.directory !== project) throw new Error('The gallery belongs to a different project.');
+    galleryView.show(result.input, result.directory, mobileDevice, result.presentation);
+    galleryStatus.textContent = '';
+  }).catch((error: unknown) => {
+    if (disposed || version !== galleryVersion || directory !== project) return;
+    galleryStatus.textContent = `Failed to open gallery: ${readableError(error)}`;
+  });
+}
 
 function invalidatePicker() {
   pickerVersion++;
@@ -388,42 +429,50 @@ function invalidatePicker() {
   results = [];
   activeResult = -1;
   resultsLimited = false;
-  resultList.replaceChildren();
+  resultsHandle?.dispose(); resultsHandle = null;
   input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-controls');
   input.removeAttribute('aria-activedescendant');
   pickerStatus.textContent = '';
 }
 
 function showResults() {
-  resultList.replaceChildren();
+  resultsHandle?.dispose(); resultsHandle = null;
   input.setAttribute('aria-expanded', String(results.length > 0));
+  input.removeAttribute('aria-controls');
   input.removeAttribute('aria-activedescendant');
-  results.forEach((file, index) => {
-    const option = document.createElement('button');
-    option.type = 'button';
-    option.id = `file-result-${index}`;
-    option.className = `picker-result${index === activeResult ? ' active' : ''}`;
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', String(index === activeResult));
-    option.textContent = file.relativePath;
-    option.addEventListener('click', () => {
-      selectFile(file);
-      if (!touchDevice) input.focus();
+  if (results.length) {
+    resultsHandle = mountList(resultList, {
+      ariaLabel: 'Matching Kotlin files',
+      items: results.map((file, index) => ({ id: String(index), title: file.relativePath })),
+      selectedId: activeResult >= 0 ? String(activeResult) : null,
+      onSelect: (id) => {
+        const file = results[Number(id)];
+        if (!file) return;
+        selectFile(file);
+        if (!touchDevice) input.focus();
+      },
     });
-    resultList.append(option);
-  });
-  if (activeResult >= 0) input.setAttribute('aria-activedescendant', `file-result-${activeResult}`);
+    const list = resultList.querySelector<HTMLElement>('[role="listbox"]');
+    if (list) {
+      list.id = 'file-results'; list.tabIndex = -1;
+      input.setAttribute('aria-controls', list.id);
+      const active = list.querySelector<HTMLElement>('[data-active="true"]');
+      if (active) input.setAttribute('aria-activedescendant', active.id);
+    }
+  }
   pickerStatus.textContent = resultsLimited ? 'More matches available. Refine your search.' : results.length ? '' : 'No matching files. Press Enter to open a path.';
 }
 
 function syncPickerControls() {
   input.disabled = !directory;
-  scopeSelect.disabled = !directory;
-  confirmPath.disabled = !directory || !input.value.trim();
+  scopeSelect.update({ disabled: !directory });
+  confirmPath.update({ disabled: !directory || !input.value.trim() });
 }
 
 function selectFile(file: PreviewFile, explicitRender = false) {
   if (!directory) return;
+  backToRendering();
   const next: Target = { directory, ...file };
   invalidatePicker();
   searchField.update({ value: file.relativePath });
@@ -473,10 +522,6 @@ function scheduleSearch() {
     });
   }, 200);
 }
-scopeSelect.addEventListener('change', () => {
-  scope = scopeSelect.value === 'all' ? 'all' : 'project';
-  scheduleSearch();
-});
 function confirmInput() {
   const path = input.value.trim();
   if (!directory || !path) return;
@@ -484,14 +529,12 @@ function confirmInput() {
   pickerStatus.textContent = 'Opening file…';
   void resolveFile(path, directory, pickerVersion);
 }
-confirmPath.addEventListener('click', confirmInput);
 input.addEventListener('keydown', (event) => {
   if (event.isComposing) return;
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && results.length) {
     event.preventDefault();
     activeResult = event.key === 'ArrowDown' ? Math.min(activeResult + 1, results.length - 1) : Math.max(activeResult - 1, 0);
     showResults();
-    resultList.children[activeResult]?.scrollIntoView({ block: 'nearest' });
   } else if (event.key === 'Enter') {
     event.preventDefault();
     if (activeResult >= 0 && results[activeResult]) selectFile(results[activeResult]);
@@ -500,7 +543,10 @@ input.addEventListener('keydown', (event) => {
 });
 
 function choose(item: GuestItem | null) {
+  const ticket = galleryPanelTicket(item);
+  if (ticket) { openGallery(ticket); return; }
   if (!item || !('kind' in item) || item.kind !== 'file') return;
+  backToRendering();
   invalidatePicker();
   const project = item.directory ?? directory;
   const validProject = directory !== null && project === directory;
@@ -670,6 +716,7 @@ function render() {
 
 function changeDirectory(next: string | null) {
   if (directory !== next) {
+    backToRendering();
     invalidatePicker();
     searchField.update({ value: '' });
     if (selected?.directory !== next) selected = null;
@@ -684,6 +731,7 @@ host.onReady((context) => {
   applyHostReady(context, document.documentElement);
   void getSettings();
   mobileDevice = context.device?.formFactor === 'phone' || context.device?.formFactor === 'tablet';
+  galleryView.setMobile(mobileDevice);
   touchDevice = context.device
     ? mobileDevice || context.device.pointer === 'coarse'
     : window.matchMedia('(pointer: coarse)').matches;
@@ -720,8 +768,13 @@ window.addEventListener('pagehide', () => {
   invalidatePicker();
   generation++;
   clearImages();
+  galleryVersion++;
+  galleryView.dispose();
+  backButton.dispose();
   for (const handle of handles) handle.dispose();
   searchField.dispose();
+  confirmPath.dispose();
+  scopeSelect.dispose();
   host.dispose();
 });
 render();

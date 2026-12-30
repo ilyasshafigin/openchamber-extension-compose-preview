@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.0]
+
+- Add named screen groups with variant comparison and one-at-a-time viewing while retaining the legacy image-gallery format.
+- Show group, screen, and variant labels above previews in chat and exported PNG galleries.
+- Open chat galleries in the Compose Preview panel without rerendering; use SDK controls and remove the panel checkerboard background.
+
 ## [0.7.0]
 
 - Add native settings under **Settings → Extensions → Compose Preview** to control automatic rendering after file selection and preview ID visibility.

@@ -9,6 +9,27 @@ const groups = [
 ];
 
 describe('gallery export layout', () => {
+  test('renders section headings once before their screens and retains every variant', () => {
+    const grouped = [
+      { sectionLabel: 'Feed', label: 'List', items: groups[0].items.slice(0, 2) },
+      { label: 'Detail', items: groups[1].items },
+      { sectionLabel: 'Saved', label: 'Saved screen', items: groups[0].items.slice(0, 2) },
+    ];
+    const layout = galleryLayout(grouped, 'Gallery', '', measure);
+    const headings = layout.text.filter(part => ['Feed', 'List', 'Detail', 'Saved', 'Saved screen'].includes(part.text));
+    expect(headings.map(part => part.text)).toEqual(['Feed', 'List', 'Detail', 'Saved', 'Saved screen']);
+    expect(headings[0].font).not.toBe(headings[1].font);
+    expect(headings[1].y).toBeGreaterThan(headings[0].y);
+    expect(headings[3].y).toBeGreaterThan(headings[2].y);
+    expect(layout.images.map(part => [part.group, part.item])).toEqual([[0, 0], [0, 1], [1, 0], [2, 0], [2, 1]]);
+    expect(headings[3].y).toBeGreaterThan(layout.images[2].y + layout.images[2].height);
+    expect(headings[4].y).toBeGreaterThan(headings[3].y);
+    const title = layout.text.find(part => part.text === 'Gallery')!;
+    const caption = layout.text.find(part => part.text === 'Light')!;
+    expect(title.y).toBeLessThan(headings[0].y);
+    expect(headings[1].y).toBeLessThan(caption.y);
+    expect(caption.y).toBeLessThan(layout.images[0].y);
+  });
   test('keeps all images in group order and preserves aspect ratios', () => {
     const layout = galleryLayout(groups, '', '', measure);
     expect(layout.width).toBeLessThanOrEqual(GALLERY_MAX_IMAGE_DIMENSION);
@@ -81,6 +102,59 @@ describe('gallery export layout', () => {
     expect(make(2).images[2].y).toBeGreaterThan(make(2).images[0].y);
     expect(make(0).width).toBe((120 + 32) * 3);
     expect(make(50).width).toBe(make('auto').width);
+  });
+
+  test('captions precede their own images and complete cells determine row height', () => {
+    const items = [
+      { label: 'Tall', width: 100, height: 200 },
+      { label: 'Short long caption', width: 100, height: 50 },
+      { label: 'Next', width: 100, height: 100 },
+    ];
+    const layout = galleryLayout([{ label: 'Screen', items }], '', 'Footer', measure, 2);
+    expect(layout.images.map(image => image.item)).toEqual([0, 1, 2]);
+    for (let i = 0; i < items.length; i++) {
+      const image = layout.images[i];
+      const caption = layout.text.find(part => part.text === (i === 1 ? 'Short long' : items[i].label))!;
+      expect(caption.x).toBe(image.x);
+      expect(caption.y).toBeLessThan(image.y);
+    }
+    expect(layout.images[2].y).toBeGreaterThan(layout.images[0].y + layout.images[0].height);
+    expect(layout.images[2].y).toBeGreaterThan(layout.images[1].y + layout.images[1].height);
+    expect(layout.text.at(-1)?.text).toBe('Footer');
+    expect(layout.text.at(-1)!.y).toBeGreaterThan(layout.images[2].y + layout.images[2].height);
+  });
+
+  test('above placement respects a single explicit column', () => {
+    const two = [{ label: 'Screen', items: groups[0].items.slice(0, 2) }];
+    const layout = galleryLayout(two, '', '', measure, 1);
+    expect(layout.images[0].x).toBe(layout.images[1].x);
+    expect(layout.images[1].y).toBeGreaterThan(layout.images[0].y + layout.images[0].height);
+    const automatic = galleryLayout(two, '', '', measure);
+    expect(automatic.images[0].y).toBe(automatic.images[1].y);
+  });
+
+  test('wrapped captions appear above their images and determine the next row', () => {
+    const layout = galleryLayout([{ label: 'Screen', items: [
+      { label: 'Tall', width: 100, height: 100 },
+      { label: 'A'.repeat(100), width: 100, height: 10 },
+      { label: 'Next', width: 100, height: 100 },
+    ] }], '', '', measure, 2);
+    const wrapped = layout.text.filter(part => /^A+$/u.test(part.text));
+    expect(wrapped.length).toBeGreaterThan(1);
+    expect(wrapped.at(-1)!.y + 18 * 3).toBeLessThan(layout.images[1].y);
+    expect(layout.images[2].y).toBeGreaterThan(layout.images[1].y + layout.images[1].height);
+    expect(layout.images[2].y).toBeGreaterThan(layout.images[0].y + layout.images[0].height);
+  });
+
+  test('empty singleton captions add neither text nor a caption gap', () => {
+    const make = (label: string) => galleryLayout([{
+      sectionLabel: 'Group', label: 'Screen', items: [{ label, width: 100, height: 100 }],
+    }], '', '', measure);
+    const empty = make(''), labeled = make('Variant');
+    expect(empty.text.map(part => part.text)).toEqual(['Group', 'Screen']);
+    expect(labeled.text.map(part => part.text)).toEqual(['Group', 'Screen', 'Variant']);
+    expect(labeled.images[0].y - empty.images[0].y).toBe((18 + 7) * 3);
+    expect(labeled.height - empty.height).toBe((18 + 7) * 3);
   });
 
   test('keeps tall captures at full cell width without cropping or height cap', () => {

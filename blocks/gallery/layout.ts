@@ -1,7 +1,7 @@
 import { GALLERY_EXPORT_MAX_PIXELS, GALLERY_MAX_IMAGE_DIMENSION } from '../../shared/gallery';
 
 export type LayoutItem = { width: number; height: number; label: string };
-export type LayoutGroup = { label: string; items: LayoutItem[] };
+export type LayoutGroup = { label: string; items: LayoutItem[]; sectionLabel?: string };
 export type TextBlock = { text: string; x: number; y: number; font: string; color: 'foreground' | 'muted' };
 export type ImageBlock = { group: number; item: number; x: number; y: number; width: number; height: number };
 export type GalleryLayout = { width: number; height: number; text: TextBlock[]; images: ImageBlock[] };
@@ -35,13 +35,17 @@ export function galleryLayout(groups: LayoutGroup[], title: string, footer: stri
   };
   if (title) y = addText(title, padding, y, gridWidth, '600 16px sans-serif', 23, 'foreground') + 10;
   groups.forEach((group, groupIndex) => {
+    if (group.sectionLabel !== undefined) {
+      if (groupIndex > 0) y += 8;
+      y = addText(group.sectionLabel, padding, y, gridWidth, '600 16px sans-serif', 23, 'foreground') + 12;
+    }
     y = addText(group.label, padding, y, gridWidth, '600 14px sans-serif', 20, 'foreground') + 10;
     for (let row = 0; row < group.items.length; row += columns) {
       let rowBottom = y;
       group.items.slice(row, row + columns).forEach((item, column) => {
         if (!Number.isFinite(item.width) || !Number.isFinite(item.height) || !(item.width > 0 && item.height > 0)) throw new Error('Invalid image dimensions.');
         const x = padding + column * (cellWidth + columnGap);
-        const imageY = addText(item.label, x, y, cellWidth, '12px sans-serif', 18, 'muted') + 7;
+        const imageY = item.label ? addText(item.label, x, y, cellWidth, '12px sans-serif', 18, 'muted') + 7 : y;
         const width = cellWidth, height = item.height * cellWidth / item.width;
         images.push({ group: groupIndex, item: row + column, x, y: imageY, width, height });
         rowBottom = Math.max(rowBottom, imageY + height);

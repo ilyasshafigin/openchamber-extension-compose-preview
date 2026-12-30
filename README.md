@@ -52,7 +52,8 @@ Search for a Kotlin file, paste its absolute or project-relative path, or
 choose **Render previews** from the file's context menu in **Files**. Search
 requires `rg` (ripgrep) in the OpenChamber host process's `PATH`; entering a
 path and rendering do not. The panel shows the selected file, captures,
-progress, and the command result, with controls to rerun or cancel.
+progress, and the command result, with controls to rerun or cancel. Captures
+display without a checkerboard background.
 
 ### Settings
 
@@ -96,12 +97,72 @@ not converted automatically for display. Clicking an image enlarges it inside
 the block; clicking the enlarged image again returns to the gallery. The viewer
 fits the image and controls up to OpenChamber's chat block height limit; taller
 images scroll inside the viewer. A gallery supports up to 12 groups and 24 images.
-In the enlarged viewer, **Previous**/**Next** buttons or the left/right arrow keys
-navigate among loaded previews. Tall images scroll behind the viewer controls.
-The viewer's **Copy image** copies only the current
-image as a PNG to the supported macOS service host's clipboard; the gallery
-gallery's **Copy image** copies the entire gallery. The gallery export buttons
-float at the top right of the chat block while titles and previews scroll.
+The icon-only view switch is at the top left, with icon-only **Copy image** and
+**Save As…** actions at the top right. Accessible names and tooltips describe
+the view choices and clarify whether an export action applies to the current
+preview or the whole gallery. These controls stay above the scrolling titles and
+previews. In the enlarged viewer, arrow-icon **Previous**/**Next** buttons or
+the left/right arrow keys navigate among loaded previews; accessible names and
+tooltips identify the navigation actions. Tall images scroll behind the viewer
+controls.
+The viewer's **Copy image** copies only the current image as a PNG to the
+supported macOS service host's clipboard; the gallery's **Copy image** copies
+the entire gallery.
+
+To show named screens with optional variants, pass a JSON-encoded string as the
+first argument. Its decoded contents are an array of groups; each group has a
+`label` and `items`. Each item has a `label` and exactly one of `path` (one
+capture) or `variants` (an array of `{ "path": "...", "label": "..." }`):
+
+```json
+[
+  {
+    "label": "Hiking app",
+    "items": [
+      { "label": "Overview", "path": "/absolute/overview.png" },
+      {
+        "label": "Trails",
+        "variants": [
+          { "path": "/absolute/trails-light.png", "label": "Light" },
+          { "path": "/absolute/trails-dark.png", "label": "Dark" }
+        ]
+      }
+    ]
+  }
+]
+```
+
+An item with `path` shows one capture. In a block containing any `variants`
+items, labels form a hierarchy above the images: group title, screen heading,
+then variant label. A path-only item has no separate variant label. In
+**One at a time**, variant buttons appear above the displayed image. An all-`path`
+array keeps its original image-grid layout. A block supports up to 12 groups and
+24 images; with variants, it also supports up to 12 screens in total. Previously
+sent `{ "screens": [...] }` and
+`{ "screenGroups": [...] }` object payloads are still accepted.
+The chat gallery and **Open in panel** use the same structure.
+
+In **Side by side** view (the default), multiple variants share one row per screen,
+at 150–320 CSS px each. The row scrolls horizontally if the variants do not fit.
+**One at a time** fits one preview per screen. A screen title appears once, in
+either view. The user controls the view; the agent does not choose it. A preview
+shown on its own is limited to 320 × 480 CSS px
+in the gallery, without cropping. In **One at a time**, the enlarged viewer also
+lets you switch the current screen's variants when there is more than one; the
+selection remains when you close the viewer.
+
+To try this with the sample project, ask the agent to render
+`ViewportNarrowTallPreview` and `ViewportWideShortPreview` from
+`sample/app/src/main/java/com/example/composepreviewsample/ViewportVariants.kt`,
+then show them as two variants of one screen in a single `ComposePreview` block.
+Those previews use the same demo screen at 180 × 1600 dp and 1440 × 400 dp.
+
+Use **Open in panel** on a chat gallery to open a separate gallery view in the
+Compose Preview panel with the same captures, display mode, and selected
+variants; it does not rerun rendering. **Back to rendering** returns to the
+existing file picker and render workflow. This gallery view is separate from
+rendering previews in the panel; it does not convert those results into screen
+variants.
 
 If the block, file format, or image location is unsupported, the agent is
 instructed to show available captures in Markdown using their actual paths.
@@ -119,6 +180,10 @@ changes the chat gallery or the previews themselves. The gallery exports at
 3×, falling back to 2× or 1× if the layout exceeds
 the output dimensions or pixel limit. Canceling the dialog makes no changes.
 On a remote connection, both copy actions use the host clipboard, not the client's.
+For screens with variants, the exported PNG includes every variant regardless
+of the selected view and follows the **Columns** and **Theme** settings. Group
+titles, screen headings, and variant labels appear above their images in the
+same hierarchy; an optional footer remains below the gallery.
 
 This agent display is separate from the panel, and captures are not automatically
 attached to agent messages; the agent must be asked to display them.
