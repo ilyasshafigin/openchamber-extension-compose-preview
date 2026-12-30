@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0]
+
+- Add native settings under **Settings → Extensions → Compose Preview** to control automatic rendering after file selection and preview ID visibility.
+- Let users choose the column limit and theme for whole-gallery PNG exports.
+- Require OpenChamber 2.11.1 or newer.
+
 ## [0.6.0]
 
 - Accept local JPEG and static WebP images alongside PNG in chat galleries.

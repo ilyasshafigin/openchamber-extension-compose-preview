@@ -11,6 +11,7 @@ import {
   mountSpinner,
 } from '@openchamber/sdk/ui';
 import { RUN_EVENT, type FileSearchResult, type FileSearchScope, type PreviewFile, type ImageCapabilities, type RunEvent, type RunSnapshot } from '../shared/protocol';
+import { DEFAULT_SETTINGS, normalizeSettings, readSettings, type Settings } from '../shared/settings';
 
 type Target = PreviewFile & { directory: string };
 type ImageState = { url?: string; error?: string; loading?: boolean; bytes?: number };
@@ -58,6 +59,17 @@ let mobileDevice = false;
 let touchDevice = true;
 let readyItemFingerprint = '';
 let suppressReadyItem = false;
+let settings: Settings = { ...DEFAULT_SETTINGS };
+let settingsRevision = 0, settingsRequest = 0, appliedSettingsRequest = 0;
+async function getSettings(): Promise<Settings> {
+  const revision = settingsRevision, sequence = ++settingsRequest;
+  const value = await readSettings(() => request('GET', '/settings'));
+  if (disposed || revision !== settingsRevision || sequence < appliedSettingsRequest) return settings;
+  appliedSettingsRequest = sequence;
+  settings = value;
+  render();
+  return value;
+}
 
 const sameTarget = (a: Target | null, b: Target | null) =>
   a !== null && b !== null && a.directory === b.directory && a.path === b.path;
@@ -410,7 +422,7 @@ function syncPickerControls() {
   confirmPath.disabled = !directory || !input.value.trim();
 }
 
-function selectFile(file: PreviewFile) {
+function selectFile(file: PreviewFile, explicitRender = false) {
   if (!directory) return;
   const next: Target = { directory, ...file };
   invalidatePicker();
@@ -419,14 +431,21 @@ function selectFile(file: PreviewFile) {
   selectionError = '';
   const changed = !sameTarget(selected, next);
   selected = next;
-  if (changed && !running() && !unresolved() && !cancelling) void start(next);
-  else render();
+  render();
+  if (changed && !running() && !unresolved() && !cancelling) {
+    if (explicitRender) { void start(next); return; }
+    const version = pickerVersion, gen = generation;
+    void getSettings().then((currentSettings) => {
+      if (!disposed && version === pickerVersion && gen === generation && sameTarget(selected, next) &&
+          directory === next.directory && currentSettings.renderAfterFileSelection && !running() && !unresolved() && !cancelling) void start(next);
+    });
+  }
 }
 
-async function resolveFile(path: string, project: string, version: number) {
+async function resolveFile(path: string, project: string, version: number, explicitRender = false) {
   try {
     const file = await request<PreviewFile>('POST', '/files/resolve', { directory: project, path });
-    if (version === pickerVersion && directory === project && !disposed) selectFile(file);
+    if (version === pickerVersion && directory === project && !disposed) selectFile(file, explicitRender);
   } catch (error) {
     if (version === pickerVersion && directory === project && !disposed) {
       pickerStatus.textContent = `Could not open file: ${readableError(error)}`;
@@ -490,7 +509,7 @@ function choose(item: GuestItem | null) {
   else selectionError = '';
   if (selectionError || !directory) { render(); return; }
   pickerStatus.textContent = 'Opening file…';
-  void resolveFile(item.path, directory, pickerVersion);
+  void resolveFile(item.path, directory, pickerVersion, true);
 }
 
 function render() {
@@ -601,7 +620,8 @@ function render() {
       stage.append(node('div', 'image-message', message));
     }
     const info = node('figcaption', 'capture-info');
-    info.append(node('div', 'capture-title', capture.label), node('div', 'capture-id', capture.previewId));
+    info.append(node('div', 'capture-title', capture.label));
+    if (settings.showPreviewIds) info.append(node('div', 'capture-id', capture.previewId));
     const canCopyPng = capture.available && capabilities.copyPng && !mobileDevice;
     const canRevealInFinder = capture.available && capabilities.revealInFinder;
     if (capture.projectRelativePath || canCopyPng || canRevealInFinder) {
@@ -662,6 +682,7 @@ function changeDirectory(next: string | null) {
 syncPickerControls();
 host.onReady((context) => {
   applyHostReady(context, document.documentElement);
+  void getSettings();
   mobileDevice = context.device?.formFactor === 'phone' || context.device?.formFactor === 'tablet';
   touchDevice = context.device
     ? mobileDevice || context.device.pointer === 'coarse'
@@ -676,6 +697,12 @@ host.onReady((context) => {
 });
 host.onDirectory((next) => {
   changeDirectory(next);
+});
+host.onSettings((value) => {
+  if (!Object.keys(value).length || disposed) return;
+  settingsRevision++;
+  settings = normalizeSettings(value);
+  render();
 });
 host.onServiceEvent(({ topic, data }) => {
   if (topic !== RUN_EVENT || !data || typeof data !== 'object' || Array.isArray(data)) return;

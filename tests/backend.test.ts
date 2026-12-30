@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCliExecutable, RunManager } from '../service/manager';
 import { selectPreviews, type PreviewRecord } from '../service/discovery';
@@ -75,6 +75,7 @@ test('CLI selection prefers compose-render in either location and falls back to 
   const legacy = join(pathBin, 'compose-preview');
   writeFileSync(legacy, '', { mode: 0o700 });
   expect(findCliExecutable(pathBin, home)).toBe(legacy);
+  expect(findCliExecutable(relative(process.cwd(), pathBin), home)).toBe(legacy);
 
   const localModern = join(localBin, 'compose-render'), pathModern = join(pathBin, 'compose-render');
   writeFileSync(localModern, '', { mode: 0o700 });
@@ -211,6 +212,30 @@ describe('Fake CLI execution', () => {
   });
 });
 describe('Local HTTP routes', () => {
+  test('settings route authenticates and reads current native settings on each request', async () => {
+    const f = fixture();
+    let value = 'false', reads = 0, fail = false;
+    const server = createApi(f.manager, 'test-token', undefined, async () => {
+      reads++;
+      if (fail) throw new Error('Settings unavailable');
+      return { 'show-preview-ids': value };
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No fixture port');
+    const url = `http://127.0.0.1:${address.port}/settings`;
+    try {
+      expect((await fetch(url)).status).toBe(401);
+      expect(reads).toBe(0);
+      const get = () => fetch(url, { headers: { authorization: 'Bearer test-token' } });
+      expect(await (await get()).json()).toEqual({ 'show-preview-ids': 'false' });
+      value = 'true';
+      expect(await (await get()).json()).toEqual({ 'show-preview-ids': 'true' });
+      expect(reads).toBe(2);
+      fail = true;
+      expect((await get()).status).toBe(500);
+    } finally { server.close(); }
+  });
   test('authorization, idempotency, image registry, and restoration', async () => {
     const f = fixture();
     const server = createApi(f.manager, 'test-token');

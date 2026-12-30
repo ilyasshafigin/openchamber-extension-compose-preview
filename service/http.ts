@@ -24,7 +24,7 @@ async function body(request: IncomingMessage, galleryLimit?: number): Promise<un
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw new ApiError(400, 'Invalid JSON'); }
 }
-export function createApi(manager: RunManager, token: string, gallery?: GalleryService) {
+export function createApi(manager: RunManager, token: string, gallery?: GalleryService, readSettings?: () => Promise<unknown>) {
   if (!token) throw new Error('OPENCHAMBER_SERVICE_TOKEN is missing');
   return createServer(async (request, response) => {
     const send = (status: number, value: unknown) => {
@@ -36,6 +36,10 @@ export function createApi(manager: RunManager, token: string, gallery?: GalleryS
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
       if (request.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
       if (request.method === 'GET' && url.pathname === '/capabilities') return send(200, manager.capabilities());
+      if (request.method === 'GET' && url.pathname === '/settings') {
+        if (!readSettings) throw new ApiError(503, 'Settings unavailable');
+        return send(200, await readSettings());
+      }
       if (gallery && request.method === 'GET' && url.pathname === GALLERY_IMAGE_PATH) {
         const query = url.searchParams;
         return send(200, await gallery.image(query.get('directory'), query.get('path'), query.get('offset') ?? '0'));

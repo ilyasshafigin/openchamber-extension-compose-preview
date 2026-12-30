@@ -12,7 +12,7 @@ files, except Git metadata. Only Kotlin files in the current project are listed.
 
 ## Install
 
-OpenChamber 2.8.0 or newer is required.
+OpenChamber 2.11.1 or newer is required.
 
 In **Settings → Extensions**, add the repository URL:
 
@@ -53,6 +53,14 @@ choose **Render previews** from the file's context menu in **Files**. Search
 requires `rg` (ripgrep) in the OpenChamber host process's `PATH`; entering a
 path and rendering do not. The panel shows the selected file, captures,
 progress, and the command result, with controls to rerun or cancel.
+
+### Settings
+
+Open **Settings → Extensions → Compose Preview**. **Render after file
+selection** and **Show preview IDs** are on by default. Turn the first off to
+choose a file in the panel without starting a render; use **Render selected
+file** when ready. The **Render previews** action in **Files** still requests
+a render directly.
 
 ### Image actions
 
@@ -103,9 +111,12 @@ exit status accurately even when some PNGs are available. The gallery's
 generated image of the entire gallery—including its groups, labels, and optional
 text—to that host's clipboard. **Save As…**, when available, opens a native save
 dialog on the Mac running OpenChamber and saves the entire gallery as one PNG
-there; it does not save to the remote client's machine. Both actions arrange up
-to eight previews per row within each group, independent of the chat gallery's
-width. The gallery exports at 3×, falling back to 2× or 1× if the layout exceeds
+there; it does not save to the remote client's machine. In the extension's
+**PNG export** settings, **Columns** defaults to **Auto (up to 8)** or can limit
+each row to one to eight previews. **Theme** defaults to **Follow OpenChamber**;
+**Light** and **Dark** override the exported background and text colors. Neither setting
+changes the chat gallery or the previews themselves. The gallery exports at
+3×, falling back to 2× or 1× if the layout exceeds
 the output dimensions or pixel limit. Canceling the dialog makes no changes.
 On a remote connection, both copy actions use the host clipboard, not the client's.
 

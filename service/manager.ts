@@ -1,6 +1,6 @@
 import { accessSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ImageCapabilities, RunSnapshot } from '../shared/protocol';
 import { parseRows, selectPreviews, sourcePath, type PreviewRecord } from './discovery';
@@ -24,7 +24,7 @@ export function findCliExecutable(path: string | undefined, home: string): strin
   for (const name of ['compose-render', 'compose-preview']) {
     for (const dir of directories) {
       if (!dir) continue;
-      const executable = join(dir, name);
+      const executable = resolve(dir, name);
       try { accessSync(executable, constants.X_OK); if (statSync(executable).isFile()) return executable; } catch { /* Try the next candidate. */ }
     }
   }

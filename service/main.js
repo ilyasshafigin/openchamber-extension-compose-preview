@@ -126,12 +126,31 @@ var createServiceHost = ({ env }) => {
     setInstructions: (directory, text) => call("instructions.set", { directory, text }),
     emit: (topic, data) => call("panels.emit", { topic, data }),
     readSettings: () => call("settings.read", {}).then(({ settings }) => settings),
+    readLocale: () => call("locale.read", {}).then(({ locale }) => locale),
+    opencodePlugin: {
+      getOptions: () => call("opencodePlugin.getOptions", {}),
+      setOptions: (options, update) => {
+        const input = { options };
+        if (update?.unset !== undefined)
+          input.unset = update.unset;
+        if (update?.replace !== undefined)
+          input.replace = update.replace;
+        return call("opencodePlugin.setOptions", input);
+      }
+    },
     needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
-    setMark: (target, mark) => call("marks.set", { target, mark })
+    setMark: (target, mark) => call("marks.set", { target, mark }),
+    notify: (input) => call("notifications.send", input),
+    providerAccounts: {
+      list: () => call("providerAccounts.list", {}).then(({ providers }) => providers),
+      activate: (input) => call("providerAccounts.activate", input)
+    }
   };
 };
 // node_modules/@openchamber/sdk/dist/file-editor.js
 var patternExpressions = new Map;
+// node_modules/@openchamber/sdk/dist/opencode-plugin.js
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // node_modules/@openchamber/sdk/dist/contract.js
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
@@ -156,6 +175,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -165,11 +185,14 @@ var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
 var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
+  "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -210,7 +233,7 @@ var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 // service/main.ts
 import { homedir as homedir2 } from "node:os";
-import { isAbsolute as isAbsolute5, join as join4, relative as relative4, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join4, relative as relative4, resolve as resolve4 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // shared/gallery.ts
@@ -242,7 +265,7 @@ import { isAbsolute as isAbsolute3, join as join2, relative as relative2, sep } 
 // service/manager.ts
 import { accessSync as accessSync2, closeSync, constants as constants2, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync as realpathSync2, renameSync, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute as isAbsolute2, join, relative } from "node:path";
+import { delimiter, isAbsolute as isAbsolute2, join, relative, resolve as resolve2 } from "node:path";
 import { randomUUID } from "node:crypto";
 
 // service/discovery.ts
@@ -475,7 +498,7 @@ function findCliExecutable(path, home) {
     for (const dir of directories) {
       if (!dir)
         continue;
-      const executable = join(dir, name);
+      const executable = resolve2(dir, name);
       try {
         accessSync2(executable, constants2.X_OK);
         if (statSync2(executable).isFile())
@@ -1248,7 +1271,7 @@ import { createServer } from "node:http";
 // service/files.ts
 import { spawn as spawn2 } from "node:child_process";
 import { lstat as lstat2, realpath as realpath2, stat } from "node:fs/promises";
-import { basename, isAbsolute as isAbsolute4, join as join3, relative as relative3, resolve as resolve2, sep as sep2 } from "node:path";
+import { basename, isAbsolute as isAbsolute4, join as join3, relative as relative3, resolve as resolve3, sep as sep2 } from "node:path";
 var limit = 20;
 var maxOutput = 8 * 1024 * 1024;
 var searchTimeout = 15000;
@@ -1352,7 +1375,7 @@ async function resolveFile(input) {
     throw new ApiError(400, "An existing Kotlin file is required");
   const root = await projectRoot(directory);
   try {
-    return await fileInProject(root, resolve2(root, path));
+    return await fileInProject(root, resolve3(root, path));
   } catch {
     throw new ApiError(400, "The file is unavailable or outside the open project");
   }
@@ -1370,7 +1393,7 @@ async function searchFiles(input) {
     return { files: [], limited: false };
   const result = await listFiles(root, scope);
   const candidates = result.entries.flatMap((entry) => {
-    const path = resolve2(root, entry);
+    const path = resolve3(root, entry);
     const rel = relative3(root, path);
     if (!rel || rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute4(rel) || rel.split(sep2).includes(".git") || !rel.endsWith(".kt"))
       return [];
@@ -1422,7 +1445,7 @@ async function body(request, galleryLimit) {
     throw new ApiError(400, "Invalid JSON");
   }
 }
-function createApi(manager, token, gallery) {
+function createApi(manager, token, gallery, readSettings) {
   if (!token)
     throw new Error("OPENCHAMBER_SERVICE_TOKEN is missing");
   return createServer(async (request, response) => {
@@ -1438,6 +1461,11 @@ function createApi(manager, token, gallery) {
         return send(200, { ok: true });
       if (request.method === "GET" && url.pathname === "/capabilities")
         return send(200, manager.capabilities());
+      if (request.method === "GET" && url.pathname === "/settings") {
+        if (!readSettings)
+          throw new ApiError(503, "Settings unavailable");
+        return send(200, await readSettings());
+      }
       if (gallery && request.method === "GET" && url.pathname === GALLERY_IMAGE_PATH) {
         const query = url.searchParams;
         return send(200, await gallery.image(query.get("directory"), query.get("path"), query.get("offset") ?? "0"));
@@ -1491,8 +1519,8 @@ function createApi(manager, token, gallery) {
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error("Invalid OPENCHAMBER_SERVICE_PORT");
-var packageDirectory = resolve3(fileURLToPath(new URL("..", import.meta.url)));
-var dataDir = resolve3(process.env.OPENCHAMBER_SERVICE_DATA_DIR || join4(homedir2(), ".local", "share", "openchamber-compose-preview"));
+var packageDirectory = resolve4(fileURLToPath(new URL("..", import.meta.url)));
+var dataDir = resolve4(process.env.OPENCHAMBER_SERVICE_DATA_DIR || join4(homedir2(), ".local", "share", "openchamber-compose-preview"));
 var inside = relative4(packageDirectory, dataDir);
 if (!inside || !inside.startsWith("..") && !isAbsolute5(inside))
   throw new Error("Service data must be outside the package");
@@ -1504,7 +1532,7 @@ var manager = new RunManager({ dataDir, nativeImageActions, emit: (id, version) 
 var gallery = new GalleryService(nativeImageActions, (event) => {
   host.emit(GALLERY_SAVE_EVENT, { id: event.id, result: event.result }).catch(() => {});
 });
-var server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? "", gallery);
+var server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? "", gallery, () => host.readSettings());
 server.listen(port, "127.0.0.1");
 host.setInstructions(null, [
   "When the user asks to show rendered Compose previews, prefer one ComposePreview component in an openui-lang block (with root = Stack([...])) when the component is available and the images are in the current workspace under build/compose-previews/renders. The block accepts PNG, JPEG (.jpg or .jpeg), and static WebP.",

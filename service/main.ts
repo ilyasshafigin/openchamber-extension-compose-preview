@@ -21,7 +21,7 @@ const manager = new RunManager({ dataDir, nativeImageActions, emit: (id, version
 const gallery = new GalleryService(nativeImageActions, (event) => {
   void host.emit(GALLERY_SAVE_EVENT, { id: event.id, result: event.result }).catch(() => { /* The block handles missing confirmation. */ });
 });
-const server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? '', gallery);
+const server = createApi(manager, process.env.OPENCHAMBER_SERVICE_TOKEN ?? '', gallery, () => host.readSettings());
 server.listen(port, '127.0.0.1');
 void host.setInstructions(null, [
   'When the user asks to show rendered Compose previews, prefer one ComposePreview component in an openui-lang block (with root = Stack([...])) when the component is available and the images are in the current workspace under build/compose-previews/renders. The block accepts PNG, JPEG (.jpg or .jpeg), and static WebP.',

@@ -73,6 +73,16 @@ describe('gallery export layout', () => {
     expect(layout.images[1].x - layout.images[0].x - layout.images[0].width).toBe(16 * 3);
   });
 
+  test('numeric column limits wrap without adding blank columns', () => {
+    const make = (cap: 'auto' | number) => galleryLayout(groups, '', '', measure, cap);
+    expect(make('auto')).toEqual(galleryLayout(groups, '', '', measure));
+    expect(make(8).width).toBe(make('auto').width);
+    expect(make(2).width).toBe((2 * 120 + 16 + 32) * 3);
+    expect(make(2).images[2].y).toBeGreaterThan(make(2).images[0].y);
+    expect(make(0).width).toBe((120 + 32) * 3);
+    expect(make(50).width).toBe(make('auto').width);
+  });
+
   test('keeps tall captures at full cell width without cropping or height cap', () => {
     const layout = galleryLayout([{ label: 'Tall', items: [{ label: 'Preview', width: 100, height: 1000 }] }], '', '', measure);
     expect(layout.images[0].width).toBe(120 * 3);

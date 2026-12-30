@@ -10,6 +10,7 @@ import {
 import { galleryLayout } from './layout';
 import { createSaveWaiter } from './save-waiter';
 import { viewerNeighbor } from './viewer';
+import { readSettings } from '../../shared/settings';
 
 type ItemState = { group: string; label: string; url?: string; blob?: Blob; image?: HTMLImageElement; width?: number; height?: number; slot: HTMLElement };
 const root = document.getElementById('app');
@@ -323,15 +324,20 @@ async function exportImage(action: 'copy' | 'save') {
   busy = true; activeAction = action;
   let waiter: ReturnType<typeof createSaveWaiter> | null = null;
   try {
+    updateCopy(); setStatus('Preparing image…');
+    const settings = await readSettings(() => request('GET', '/settings'));
+    if (!current(version)) return;
     const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
     if (!context) throw new Error('Canvas is unavailable.');
-    updateCopy(); setStatus('Preparing image…');
     const layout = galleryLayout(captured.groups.map((group, g) => ({
       label: group.label, items: group.items.map((item, i) => ({ label: item.label, width: states[g][i].width!, height: states[g][i].height! })),
-    })), captured.title, captured.footer, (text, font) => { context.font = font; return context.measureText(text).width; });
+    })), captured.title, captured.footer, (text, font) => { context.font = font; return context.measureText(text).width; }, settings.exportColumns);
     canvas.width = layout.width; canvas.height = layout.height;
     const styles = getComputedStyle(document.documentElement);
-    const color = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
+    const palette = settings.exportTheme === 'dark'
+      ? { '--oc-bg': '#171717', '--oc-fg': '#f5f5f5', '--oc-muted': '#c4c4c4' }
+      : { '--oc-bg': '#ffffff', '--oc-fg': '#222222', '--oc-muted': '#666666' };
+    const color = (name: keyof typeof palette, fallback: string) => settings.exportTheme === 'auto' ? styles.getPropertyValue(name).trim() || fallback : palette[name];
     context.fillStyle = color('--oc-bg', '#ffffff'); context.fillRect(0, 0, layout.width, layout.height);
     context.textBaseline = 'top';
     for (const part of layout.text) {

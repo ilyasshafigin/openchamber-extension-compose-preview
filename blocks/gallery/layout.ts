@@ -9,8 +9,9 @@ export const EXPORT_MAX_HEIGHT = GALLERY_MAX_IMAGE_DIMENSION;
 export const EXPORT_MAX_PIXELS = GALLERY_EXPORT_MAX_PIXELS;
 
 /** Export layout is independent of the visible grid's dimensions. */
-export function galleryLayout(groups: LayoutGroup[], title: string, footer: string, measure: (text: string, font: string) => number): GalleryLayout {
-  const maxColumns = 8, cellWidth = 120, columnGap = 16, rowGap = 16, padding = 16;
+export function galleryLayout(groups: LayoutGroup[], title: string, footer: string, measure: (text: string, font: string) => number, columnCap: 'auto' | number = 'auto'): GalleryLayout {
+  const maxColumns = typeof columnCap === 'number' && Number.isFinite(columnCap) ? Math.max(1, Math.min(8, Math.round(columnCap))) : 8;
+  const cellWidth = 120, columnGap = 16, rowGap = 16, padding = 16;
   const columns = Math.min(maxColumns, Math.max(1, ...groups.map(group => group.items.length)));
   const gridWidth = columns * cellWidth + (columns - 1) * columnGap;
   const logicalWidth = gridWidth + padding * 2;
