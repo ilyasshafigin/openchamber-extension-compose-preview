@@ -16,7 +16,7 @@ OpenChamber 2.11.1 or newer is required.
 
 In **Settings → Extensions**, add the repository URL:
 
-`https://github.com/ilyasshafigin/openchamber-extension-compose-preview`
+`https://github.com/ilyasshafigin/openchamber-compose-preview`
 
 To install from a local checkout instead, add the extension directory—the folder
 containing `package.json`—in **Settings → Extensions**. Confirm the local service

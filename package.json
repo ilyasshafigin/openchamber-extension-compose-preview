@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ilyasshafigin/openchamber-extension-compose-preview.git"
+    "url": "git+https://github.com/ilyasshafigin/openchamber-compose-preview.git"
   },
   "private": true,
   "type": "module",

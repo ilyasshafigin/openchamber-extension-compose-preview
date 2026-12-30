@@ -17,7 +17,7 @@ CamelCase (`ProScr`) или инициалам (`PS` для `ProfileScreen.kt`).
 
 Добавьте адрес репозитория в **Settings → Extensions**:
 
-`https://github.com/ilyasshafigin/openchamber-extension-compose-preview`
+`https://github.com/ilyasshafigin/openchamber-compose-preview`
 
 Для установки из локальной копии добавьте в **Settings → Extensions** каталог
 расширения — папку с `package.json`. Подтвердите запуск локального сервиса и
